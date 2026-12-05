@@ -384,6 +384,9 @@ inferenceos_add_host_test(
     integration/file_service_test.c
     "${PROJECT_SOURCE_DIR}/src/block/device.c"
     "${PROJECT_SOURCE_DIR}/src/block/cache.c"
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/application_bindings.c"
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/handle_table.c"
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/type_capability.c"
     "${PROJECT_SOURCE_DIR}/src/kernel/process/type_catalog.c"
     "${PROJECT_SOURCE_DIR}/src/kernel/syscall/file_command.c"
     "${PROJECT_SOURCE_DIR}/src/kernel/syscall/file_view.c"
@@ -937,6 +940,9 @@ set_tests_properties(
 inferenceos_add_host_test(
     inferenceos_file_view_service_test
     integration/file_view_service_test.c
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/application_bindings.c"
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/handle_table.c"
+    "${PROJECT_SOURCE_DIR}/src/kernel/process/type_capability.c"
     "${PROJECT_SOURCE_DIR}/src/kernel/process/type_catalog.c"
     "${PROJECT_SOURCE_DIR}/src/kernel/syscall/file_view.c"
     "${PROJECT_SOURCE_DIR}/src/shell/display_safe_entry.c"

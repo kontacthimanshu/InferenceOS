@@ -30,42 +30,18 @@ function Set-U32([byte[]]$Bytes, [int]$Offset, [uint32]$Value) {
 function Set-FatEntry([byte[]]$Fat, [uint32]$Cluster, [uint32]$Value) {
     Set-U32 $Fat ([int]$Cluster * 4) $Value
 }
+# The ESP uses only plain 8.3 short directory entries: no long-filename (VFAT)
+# entries, no generated "~N" aliases, and no lowercase/NT case flags. Every
+# name must already be an uppercase 8.3 name, or the build fails.
 function Get-ShortName([string]$Name, [hashtable]$Used) {
-    $lastDot = $Name.LastIndexOf('.')
-    $base = if ($lastDot -gt 0) { $Name.Substring(0, $lastDot) } else { $Name }
-    $extension = if ($lastDot -gt 0) { $Name.Substring($lastDot + 1) } else { '' }
-    $baseClean = ($base.ToUpperInvariant() -replace '[^A-Z0-9_$%''\-@~`!(){}^#&]', '')
-    $extensionClean = ($extension.ToUpperInvariant() -replace '[^A-Z0-9_$%''\-@~`!(){}^#&]', '')
-    $simple = $baseClean -eq $base.ToUpperInvariant() -and
-        $extensionClean -eq $extension.ToUpperInvariant() -and
-        $baseClean.Length -ge 1 -and $baseClean.Length -le 8 -and $extensionClean.Length -le 3
-    if ($simple) {
-        $candidate = $baseClean.PadRight(8) + $extensionClean.PadRight(3)
-        if (-not $Used.ContainsKey($candidate)) { $Used[$candidate] = $true; return $candidate }
+    if ($Name -cnotmatch '^[A-Z0-9_-]{1,8}(\.[A-Z0-9_-]{1,3})?$') {
+        throw "ESP name '$Name' is not an uppercase 8.3 name; long filenames are not written."
     }
-    if ($baseClean.Length -eq 0) { $baseClean = 'FILE' }
-    for ($number = 1; $number -le 999999; ++$number) {
-        $tail = "~$number"
-        $prefixLength = 8 - $tail.Length
-        $prefix = $baseClean.Substring(0, [Math]::Min($baseClean.Length, $prefixLength))
-        $candidate = ($prefix + $tail).PadRight(8) +
-            $extensionClean.Substring(0, [Math]::Min(3, $extensionClean.Length)).PadRight(3)
-        if (-not $Used.ContainsKey($candidate)) { $Used[$candidate] = $true; return $candidate }
-    }
-    throw "Unable to create a unique FAT short name for '$Name'."
-}
-function Get-ShortChecksum([string]$ShortName) {
-    [byte]$sum = 0
-    foreach ($value in [System.Text.Encoding]::ASCII.GetBytes($ShortName)) {
-        $sum = [byte](((([int]$sum -band 1) -shl 7) + ([int]$sum -shr 1) + $value) -band 0xff)
-    }
-    return $sum
-}
-function Test-NeedsLongName([string]$Name, [string]$ShortName) {
-    $rendered = $ShortName.Substring(0, 8).TrimEnd()
-    $extension = $ShortName.Substring(8, 3).TrimEnd()
-    if ($extension) { $rendered += ".$extension" }
-    return $Name -cne $rendered
+    $parts = $Name.Split('.')
+    $candidate = $parts[0].PadRight(8) + $(if ($parts.Count -eq 2) { $parts[1] } else { '' }).PadRight(3)
+    if ($Used.ContainsKey($candidate)) { throw "Duplicate ESP name '$Name'." }
+    $Used[$candidate] = $true
+    return $candidate
 }
 function New-Node([string]$Name, [bool]$Directory, [string]$Source = '') {
     return [pscustomobject]@{
@@ -85,31 +61,7 @@ function Assign-Names($Directory) {
 }
 function Get-DirectoryEntryCount($Directory, [bool]$Root) {
     $count = if ($Root) { 1 } else { 3 }
-    foreach ($child in $Directory.Children) {
-        if (Test-NeedsLongName $child.Name $child.ShortName) {
-            $count += [Math]::Ceiling(($child.Name.Length + 1) / 13.0)
-        }
-        ++$count
-    }
-    return $count
-}
-function Add-LfnEntries([System.Collections.Generic.List[byte]]$Output, [string]$Name, [string]$ShortName) {
-    [System.Collections.Generic.List[uint16]]$characters = [System.Collections.Generic.List[uint16]]::new()
-    foreach ($character in $Name.ToCharArray()) { $characters.Add([uint16]$character) }
-    $characters.Add(0)
-    while (($characters.Count % 13) -ne 0) { $characters.Add(0xffff) }
-    $parts = $characters.Count / 13
-    $positions = @(1,3,5,7,9,14,16,18,20,22,24,28,30)
-    $checksum = Get-ShortChecksum $ShortName
-    for ($part = $parts; $part -ge 1; --$part) {
-        [byte[]]$entry = [byte[]]::new(32)
-        $entry[0] = [byte]($part -bor $(if ($part -eq $parts) { 0x40 } else { 0 }))
-        $entry[11] = 0x0f; $entry[12] = 0; $entry[13] = $checksum
-        for ($index = 0; $index -lt 13; ++$index) {
-            Set-U16 $entry $positions[$index] $characters[(($part - 1) * 13) + $index]
-        }
-        $Output.AddRange($entry)
-    }
+    return $count + $Directory.Children.Count
 }
 function Add-ShortEntry(
     [System.Collections.Generic.List[byte]]$Output,
@@ -134,9 +86,6 @@ function Get-DirectoryBytes($Directory, [bool]$Root) {
         Add-ShortEntry $bytes '..         ' 0x10 $Directory.ParentCluster 0
     }
     foreach ($child in $Directory.Children) {
-        if (Test-NeedsLongName $child.Name $child.ShortName) {
-            Add-LfnEntries $bytes $child.Name $child.ShortName
-        }
         Add-ShortEntry $bytes $child.ShortName $(if ($child.Directory) { 0x10 } else { 0x20 }) `
             $child.FirstCluster $(if ($child.Directory) { 0 } else { $child.Length })
     }
@@ -149,13 +98,13 @@ foreach ($required in @($LoaderPath, $KernelPath)) {
     if ((Get-Item -LiteralPath $required).Length -eq 0) { throw "Required artifact '$required' is empty." }
 }
 $moduleRoot = [System.IO.Path]::GetFullPath($ModuleDirectory)
-$manifestSource = Join-Path $moduleRoot 'InferenceOS/System/modules.manifest'
+$manifestSource = Join-Path $moduleRoot 'INFOS/SYSTEM/MODULES.MAN'
 if (-not [System.IO.File]::Exists($manifestSource)) {
-    throw "Module directory does not contain InferenceOS/System/modules.manifest."
+    throw "Module directory does not contain INFOS/SYSTEM/MODULES.MAN."
 }
 $systemRoot = Split-Path -Parent $manifestSource
-$hashSource = Join-Path $systemRoot 'modules.sha256'
-$fontSource = Join-Path $systemRoot 'inferenceos-console-12x24.alpha4'
+$hashSource = Join-Path $systemRoot 'MODULES.SHA'
+$fontSource = Join-Path $systemRoot 'CONSOLE.A4F'
 foreach ($requiredSystemArtifact in @($hashSource, $fontSource)) {
     if (-not [System.IO.File]::Exists($requiredSystemArtifact)) {
         throw "Module directory is incomplete; missing '$requiredSystemArtifact'."
@@ -169,7 +118,7 @@ $hashedPaths = @{}
 foreach ($line in $hashLines[1..($hashLines.Count - 1)]) {
     $fields = $line.Split('|')
     if ($fields.Count -ne 3 -or $fields[0] -notmatch '^[0-9a-f]{64}$' -or
-        $fields[2] -notmatch '^/InferenceOS/System/[A-Za-z0-9._-]+$') {
+        $fields[2] -cnotmatch '^/INFOS/SYSTEM/[A-Z0-9_-]{1,8}([.][A-Z0-9_-]{1,3})?$') {
         throw "Malformed system hash record '$line'."
     }
     $name = Split-Path -Leaf $fields[2]
@@ -185,9 +134,9 @@ foreach ($line in $hashLines[1..($hashLines.Count - 1)]) {
     $hashedPaths[$name.ToUpperInvariant()] = $true
 }
 foreach ($file in Get-ChildItem -LiteralPath $systemRoot -File) {
-    if ($file.Name -cne 'modules.sha256' -and
+    if ($file.Name -cne 'MODULES.SHA' -and
         -not $hashedPaths.ContainsKey($file.Name.ToUpperInvariant())) {
-        throw "System artifact '$($file.Name)' is not covered by modules.sha256."
+        throw "System artifact '$($file.Name)' is not covered by MODULES.SHA."
     }
 }
 
@@ -195,10 +144,10 @@ $root = New-Node '' $true
 $efi = Add-Child $root (New-Node 'EFI' $true)
 $boot = Add-Child $efi (New-Node 'BOOT' $true)
 [void](Add-Child $boot (New-Node 'BOOTX64.EFI' $false ([System.IO.Path]::GetFullPath($LoaderPath))))
-$inference = Add-Child $root (New-Node 'InferenceOS' $true)
-$kernelDirectory = Add-Child $inference (New-Node 'Kernel' $true)
-[void](Add-Child $kernelDirectory (New-Node 'kernel.elf' $false ([System.IO.Path]::GetFullPath($KernelPath))))
-$system = Add-Child $inference (New-Node 'System' $true)
+$inference = Add-Child $root (New-Node 'INFOS' $true)
+$kernelDirectory = Add-Child $inference (New-Node 'KERNEL' $true)
+[void](Add-Child $kernelDirectory (New-Node 'KERNEL.ELF' $false ([System.IO.Path]::GetFullPath($KernelPath))))
+$system = Add-Child $inference (New-Node 'SYSTEM' $true)
 Get-ChildItem -LiteralPath $systemRoot -File | Sort-Object Name | ForEach-Object {
     [void](Add-Child $system (New-Node $_.Name $false $_.FullName))
 }

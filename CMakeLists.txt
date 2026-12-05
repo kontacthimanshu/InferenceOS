@@ -1059,17 +1059,17 @@ if(CMAKE_CROSSCOMPILING)
   "schema_version": 1,
   "generated_from_targets": true,
   "modules": [
-    { "application_identity": 4097, "role": "shell", "required": true, "entry_abi_version": 1, "producer_target": "inferenceos_shell_application", "source": "applications/shell.elf", "esp_path": "/InferenceOS/System/shell.elf" },
-    { "application_identity": 4098, "role": "gui_desktop", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_gui_desktop_application", "source": "applications/gui-desktop.elf", "esp_path": "/InferenceOS/System/gui-desktop.elf" },
-    { "application_identity": 4099, "role": "gui_terminal", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_gui_terminal_application", "source": "applications/gui-terminal.elf", "esp_path": "/InferenceOS/System/gui-terminal.elf" },
-    { "application_identity": 4100, "role": "file_explorer", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_file_explorer_application", "source": "applications/file-explorer.elf", "esp_path": "/InferenceOS/System/file-explorer.elf" },
-    { "application_identity": 4101, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_proprietary_test_application", "source": "applications/proprietary-test.elf", "esp_path": "/InferenceOS/System/proprietary-test.elf" },
-    { "application_identity": 4102, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_custom_test_application", "source": "applications/custom-test.elf", "esp_path": "/InferenceOS/System/custom-test.elf" },
-    { "application_identity": 4103, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_doc_viewer_application", "source": "applications/doc-viewer.elf", "esp_path": "/InferenceOS/System/doc-viewer.elf" },
-    { "application_identity": 4104, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_txt_viewer_application", "source": "applications/txt-viewer.elf", "esp_path": "/InferenceOS/System/txt-viewer.elf" }
+    { "application_identity": 4097, "role": "shell", "required": true, "entry_abi_version": 1, "producer_target": "inferenceos_shell_application", "source": "applications/shell.elf", "esp_path": "/INFOS/SYSTEM/SHELL.ELF" },
+    { "application_identity": 4098, "role": "gui_desktop", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_gui_desktop_application", "source": "applications/gui-desktop.elf", "esp_path": "/INFOS/SYSTEM/GUIDESK.ELF" },
+    { "application_identity": 4099, "role": "gui_terminal", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_gui_terminal_application", "source": "applications/gui-terminal.elf", "esp_path": "/INFOS/SYSTEM/GUITERM.ELF" },
+    { "application_identity": 4100, "role": "file_explorer", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_file_explorer_application", "source": "applications/file-explorer.elf", "esp_path": "/INFOS/SYSTEM/EXPLORER.ELF" },
+    { "application_identity": 4101, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_proprietary_test_application", "source": "applications/proprietary-test.elf", "esp_path": "/INFOS/SYSTEM/PROPTEST.ELF" },
+    { "application_identity": 4102, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_custom_test_application", "source": "applications/custom-test.elf", "esp_path": "/INFOS/SYSTEM/CUSTTEST.ELF" },
+    { "application_identity": 4103, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_doc_viewer_application", "source": "applications/doc-viewer.elf", "esp_path": "/INFOS/SYSTEM/DOCVIEW.ELF" },
+    { "application_identity": 4104, "role": "test_application", "required": false, "entry_abi_version": 1, "producer_target": "inferenceos_txt_viewer_application", "source": "applications/txt-viewer.elf", "esp_path": "/INFOS/SYSTEM/TXTVIEW.ELF" }
   ],
   "assets": [
-    { "kind": "alpha4_font", "source": "fonts/inferenceos-console-12x24.alpha4", "esp_path": "/InferenceOS/System/inferenceos-console-12x24.alpha4", "license": "OFL-1.1", "license_source": "assets/fonts/LICENSE.txt" }
+    { "kind": "alpha4_font", "source": "fonts/inferenceos-console-12x24.alpha4", "esp_path": "/INFOS/SYSTEM/CONSOLE.A4F", "license": "OFL-1.1", "license_source": "assets/fonts/LICENSE.txt" }
   ]
 }
 ]=])
@@ -1085,11 +1085,11 @@ endif()
 set(_inferenceos_module_directory "${INFERENCEOS_ARTIFACT_DIRECTORY}/system-modules")
 set(
     _inferenceos_module_manifest
-    "${_inferenceos_module_directory}/InferenceOS/System/modules.manifest"
+    "${_inferenceos_module_directory}/INFOS/SYSTEM/MODULES.MAN"
 )
 set(
     _inferenceos_module_hashes
-    "${_inferenceos_module_directory}/InferenceOS/System/modules.sha256"
+    "${_inferenceos_module_directory}/INFOS/SYSTEM/MODULES.SHA"
 )
 set(_inferenceos_esp_image "${INFERENCEOS_ARTIFACT_DIRECTORY}/inferenceos-esp.img")
 set(_inferenceos_test_disk "${INFERENCEOS_ARTIFACT_DIRECTORY}/inferenceos-persistent.raw")
@@ -1447,15 +1447,15 @@ add_custom_command(
     OUTPUT "${_inferenceos_module_manifest}"
     BYPRODUCTS
         "${_inferenceos_module_hashes}"
-        "${_inferenceos_module_directory}/InferenceOS/System/inferenceos-console-12x24.alpha4"
-        "${_inferenceos_module_directory}/InferenceOS/System/shell.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/gui-desktop.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/gui-terminal.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/file-explorer.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/doc-viewer.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/txt-viewer.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/proprietary-test.elf"
-        "${_inferenceos_module_directory}/InferenceOS/System/custom-test.elf"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/CONSOLE.A4F"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/SHELL.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/GUIDESK.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/GUITERM.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/EXPLORER.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/DOCVIEW.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/TXTVIEW.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/PROPTEST.ELF"
+        "${_inferenceos_module_directory}/INFOS/SYSTEM/CUSTTEST.ELF"
     COMMAND
         "${INFERENCEOS_POWERSHELL_EXECUTABLE}"
         -NoProfile

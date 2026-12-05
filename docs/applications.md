@@ -38,9 +38,19 @@ known operation.
 
 | Operation | Value | Request contract |
 |---|---:|---|
-| `DIRECTORY_VIEW` | 1 | Opaque directory handle; type capability must be zero. |
-| `TYPE_VIEW` | 2 | Opaque directory handle and a valid opaque type capability; returns navigable directories plus exact-type files. |
+| `DIRECTORY_VIEW` | 1 | Directory handle; type capability must be zero. |
+| `TYPE_VIEW` | 2 | Directory handle and the caller's process type-capability handle; returns navigable directories plus exact-type files. |
 | `SEARCH` | 3 | Same capability requirement as type view; results still require authoritative exact-type verification. |
+
+A directory handle is either the well-known root handle `IOS_SHELL_ROOT_DIRECTORY_HANDLE` or an
+object handle that an earlier reply issued to the same process. Object handles are tokens kept by
+the kernel file-view service: each is bound to the issuing process and application identity and to
+the current mount generation, and carries a slot generation. A raw VFS object identity, a handle
+issued to another process, a handle from before a remount, or a handle whose slot has since been
+recycled is rejected with `IOS_E_BAD_HANDLE` before any directory is read. Re-listing a directory
+returns the same handles while their slots remain live. The service holds
+`IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY` (256) handles in total and recycles the oldest slot when full;
+a client that receives `IOS_E_BAD_HANDLE` for a held handle navigates again from the root.
 | `GUI_VIEW` | 4 | Opaque window/view handles and a strictly increasing render sequence. |
 
 File-view replies contain at most four entries per IPC message and use a continuation token for
@@ -55,7 +65,7 @@ must not treat an old channel or handle as transferable authority.
 
 The ordinary wire DTO is fixed at version 1 and contains only:
 
-- opaque object handle;
+- opaque, process-scoped object handle (never a VFS object identity or disk location);
 - extension-free display name;
 - regular-file or directory kind;
 - byte size and generic read-only attribute;
@@ -96,6 +106,14 @@ A separate trusted binding registry associates an immutable application identity
 types it is allowed to handle. Minting a process type capability requires both a valid catalog
 capability and a matching trusted application binding. The capability is scoped to that process
 and application, carries enumerate rights only, and cannot be guessed or reused by another process.
+
+`TYPE_VIEW` and `SEARCH` accept only such a process type-capability handle. The kernel file-view
+service resolves it in the caller's own handle table, so a catalog value copied from an icon field,
+or a handle minted for another process, grants nothing. If the service has no type authority
+configured, both operations fail with `IOS_E_ACCESS_DENIED`. Reply entries carry the catalog value
+only as an icon capability. At boot the runtime binds the document viewer to the `DOC` type and the
+text viewer to the `TXT` type, mints each viewer's process capability, and disables a viewer whose
+binding or capability cannot be created.
 
 Caller-provided extensions, hashes, type identities, or invented opaque values never expand the
 binding registry.

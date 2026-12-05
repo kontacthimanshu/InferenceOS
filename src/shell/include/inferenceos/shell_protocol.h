@@ -18,8 +18,16 @@ enum ios_shell_operation {
 };
 
 /*
+ * Well-known directory handle for the root of the mounted volume. Every other
+ * directory_handle must be an object token that a previous reply issued to the
+ * same process; tokens are never VFS object identities or disk locations.
+ */
+#define IOS_SHELL_ROOT_DIRECTORY_HANDLE UINT64_C(2)
+
+/*
  * DIRECTORY_VIEW requires directory_handle and zero type_icon_capability.
- * TYPE_VIEW and SEARCH require an opaque type_icon_capability. TYPE_VIEW
+ * TYPE_VIEW and SEARCH require a process type-capability handle minted for
+ * the caller against the trusted application bindings. TYPE_VIEW
  * includes navigable directories and exact-type files; SEARCH is file-only.
  * No ordinary request carries an extension or extension hash.
  */

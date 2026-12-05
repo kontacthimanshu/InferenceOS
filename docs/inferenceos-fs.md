@@ -89,7 +89,7 @@ for a read-write mount.
 | `0x034` | 4 | VolumeSerial | Non-security identifier |
 | `0x038` | 11 | VolumeLabel | Uppercase ASCII/digits/underscore, space padded |
 | `0x043` | 1 | HashAlgorithmId | `1`, FNV-1a-32 |
-| `0x044` | 2 | CompanionRecordVersion | `1` |
+| `0x044` | 2 | CompanionRecordVersion | `2` |
 | `0x046` | 2 | RegistryRecordVersion | `1` |
 | `0x048` | 4 | SuperblockCRC32 | CRC-32/ISO-HDLC with this field zeroed |
 | `0x04C` | 4 | ReservedHeader | Must be zero |
@@ -168,7 +168,7 @@ primary record:
 | Offset | Size | Field | Version-1 meaning |
 |---|---:|---|---|
 | `0x00` | 1 | RecordType | `0xF1` |
-| `0x01` | 1 | RecordVersion | `1` |
+| `0x01` | 1 | RecordVersion | `2` |
 | `0x02` | 1 | HashAlgorithmId | `1`, FNV-1a-32 |
 | `0x03` | 1 | Flags | Bit 0 committed; bits 1..7 zero |
 | `0x04` | 1 | ExtensionLength | `0..3` |
@@ -219,10 +219,13 @@ The result is encoded as exactly eight uppercase hexadecimal characters. Tested 
 | `BIN` | `0xDF81ECDE` | `DF81ECDE` |
 
 For `REPORT.TXT`, the stored name is `REPORT  TXT`, the canonical extension is `TXT`, the
-association checksum is `0xA3`, and the stored hash text is `E771F04F`.
+association checksum is `0x42`, and the stored hash text is `E771F04F`.
 
-The association checksum uses the FAT/VFAT rotate-right-and-add 8-bit algorithm over the exact 11
-stored name bytes. Consequently, a base-name-only rename preserves the extension hash but still
+The association checksum is the low byte of CRC-32/ISO-HDLC (see [CRC integrity](#crc-integrity))
+over the exact 11 stored name bytes. Companion record version 1 used a different 8-bit checksum;
+version 2 replaced it so that no FAT long-filename (VFAT) algorithm is part of the format. A volume
+whose superblock declares companion record version 1 is rejected at mount and must be reformatted
+with `format <diskN>`. Consequently, a base-name-only rename preserves the extension hash but still
 updates the checksum and companion CRC. An extension-changing rename recomputes the length, hash,
 checksum, and CRC. Hash-based lookup is only a prefilter: exact authoritative extension bytes and
 length must match before a type match is returned, so collisions do not affect identity or routing.

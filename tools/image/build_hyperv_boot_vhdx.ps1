@@ -33,7 +33,7 @@ if (-not (Test-Path -LiteralPath $ModuleDirectory -PathType Container)) {
 $LoaderPath = (Resolve-Path -LiteralPath $LoaderPath).ProviderPath
 $KernelPath = (Resolve-Path -LiteralPath $KernelPath).ProviderPath
 $moduleRoot = (Resolve-Path -LiteralPath $ModuleDirectory).ProviderPath
-$manifest = Join-Path $moduleRoot 'InferenceOS/System/modules.manifest'
+$manifest = Join-Path $moduleRoot 'INFOS/SYSTEM/MODULES.MAN'
 if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
     throw "Module tree '$moduleRoot' is incomplete."
 }
@@ -61,16 +61,32 @@ try {
         -Confirm:$false -Force
     $root = "$($volume.DriveLetter):\"
     New-Item -ItemType Directory -Force (Join-Path $root 'EFI/BOOT') | Out-Null
-    New-Item -ItemType Directory -Force (Join-Path $root 'InferenceOS/Kernel') | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $root 'INFOS/KERNEL') | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $root 'INFOS/SYSTEM') | Out-Null
     Copy-Item -LiteralPath $LoaderPath -Destination (Join-Path $root 'EFI/BOOT/BOOTX64.EFI')
-    Copy-Item -LiteralPath $KernelPath -Destination (Join-Path $root 'InferenceOS/Kernel/kernel.elf')
-    Copy-Item -LiteralPath (Join-Path $moduleRoot 'InferenceOS/System') `
-        -Destination (Join-Path $root 'InferenceOS') -Recurse
-    $sourceKernelHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $KernelPath).Hash
-    $vhdxKernelHash = (Get-FileHash -Algorithm SHA256 `
-        -LiteralPath (Join-Path $root 'InferenceOS/Kernel/kernel.elf')).Hash
-    if ($sourceKernelHash -ne $vhdxKernelHash) {
-        throw 'The kernel copied to the boot VHDX failed SHA-256 verification.'
+    Copy-Item -LiteralPath $KernelPath -Destination (Join-Path $root 'INFOS/KERNEL/KERNEL.ELF')
+    # Copy each module file into the existing \INFOS\SYSTEM directory. Copying the
+    # directory itself would rename it when the destination name does not exist.
+    $moduleFiles = @(Get-ChildItem -LiteralPath (Join-Path $moduleRoot 'INFOS/SYSTEM') -File)
+    if ($moduleFiles.Count -eq 0) { throw 'The module directory INFOS/SYSTEM is empty.' }
+    foreach ($moduleFile in $moduleFiles) {
+        Copy-Item -LiteralPath $moduleFile.FullName `
+            -Destination (Join-Path $root "INFOS/SYSTEM/$($moduleFile.Name)")
+    }
+    # The loader opens exactly these paths, so verify every copied file in place.
+    $copies = @(
+        @{ Source = $LoaderPath; Target = 'EFI/BOOT/BOOTX64.EFI' },
+        @{ Source = $KernelPath; Target = 'INFOS/KERNEL/KERNEL.ELF' }
+    ) + @($moduleFiles | ForEach-Object {
+        @{ Source = $_.FullName; Target = "INFOS/SYSTEM/$($_.Name)" }
+    })
+    foreach ($copy in $copies) {
+        $target = Join-Path $root $copy.Target
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $copy.Source).Hash -ne
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash) {
+            throw "The boot VHDX file '\$($copy.Target.Replace('/', '\'))' is missing or failed SHA-256 verification."
+        }
     }
 } finally {
     if ($mounted) { Dismount-VHD -Path $output -ErrorAction Continue }

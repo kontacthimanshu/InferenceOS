@@ -245,8 +245,8 @@ static enum persisted_state inspect_durable_image(const struct commit_image *ima
     if (all_zero(companion, RECORD_SIZE) && all_zero(primary, RECORD_SIZE)) {
         return PERSISTED_EMPTY;
     }
-    if (*companion != 0xf1 || companion[1] != 1 || companion[2] != 1
-        || companion[3] != 1 || companion[4] != 3 || companion[5] != 0xa3
+    if (*companion != 0xf1 || companion[1] != 2 || companion[2] != 1
+        || companion[3] != 1 || companion[4] != 3 || companion[5] != 0x42
         || memcmp(companion + 8, hash_text, sizeof(hash_text)) != 0
         || !companion_crc_valid(companion)
         || memcmp(primary, name, sizeof(name)) != 0 || primary[0x0b] != 0x20

@@ -73,7 +73,7 @@ static void test_checksum_and_crc_vectors(void)
     };
     static const ios_u8 standard[] = "123456789";
     ios_u8 record[32];
-    IOS_TEST_ASSERT(ios_fs_primary_name_checksum(name) == 0xa3);
+    IOS_TEST_ASSERT(ios_fs_primary_name_checksum(name) == 0x42);
     for (ios_size index = 0; index < sizeof(record); ++index) record[index] = (ios_u8)index;
     memset(record + 16, 0, 4);
     IOS_TEST_ASSERT(ios_fs_crc32_iso_hdlc(standard, 9) == UINT32_C(0xcbf43926));

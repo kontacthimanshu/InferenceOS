@@ -274,6 +274,25 @@ proposal-eligible, but this README claims no performance improvement or default 
 InferenceOS is not production-ready, hardened, multi-user, network-complete, POSIX-compatible, or a
 general-purpose replacement for an established operating system. InferenceOS-FS is not FAT32-compatible.
 
+## Prior art and compatibility
+
+- **InferenceOS-FS was written from scratch.** No code was copied from FAT, VFAT, or exFAT
+  implementations, from Microsoft, or from other operating systems or filesystem libraries.
+- **It borrows ideas from FAT's publicly documented format:** a table of 32-bit cluster links with
+  FAT32-style free, bad, and end-of-chain values, and 32-byte directory entries holding 8.3 names.
+  Its superblock (`INFOSFS1`), extension-hash companion records, FNV-1a extension hashing, CRC-32
+  integrity checks, Extension Registry, and validation and recovery rules are its own.
+- **It is not FAT-compatible.** Windows, Linux, and other FAT drivers cannot read or write an
+  InferenceOS-FS volume, and InferenceOS-FS does not read FAT volumes.
+- **It uses no long filenames.** InferenceOS-FS has no long-filename (VFAT) support, and its
+  companion association checksum is derived from CRC-32 rather than the VFAT checksum.
+- **FAT32 is used only for the UEFI boot partition (ESP)**, because UEFI firmware requires it.
+  The build writes only uppercase 8.3 names there, with no long-filename entries. On Hyper-V,
+  Windows' own `Format-Volume` creates that partition.
+- **exFAT is not used anywhere.**
+
+See [docs/inferenceos-fs.md](docs/inferenceos-fs.md) for the complete on-disk format.
+
 ## Build and validation
 
 Start with [docs/build.md](docs/build.md) and the

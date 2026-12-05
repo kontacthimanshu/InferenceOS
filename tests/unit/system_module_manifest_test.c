@@ -36,7 +36,7 @@ static bool manifest_record_is_well_formed(const char *record)
     const char *fields[7];
     const char *ends[7];
     const char *cursor = record;
-    const char *system_prefix = "/InferenceOS/System/";
+    const char *system_prefix = "/INFOS/SYSTEM/";
 
     for (ios_size field = 0; field < 7; ++field) {
         fields[field] = cursor;
@@ -148,13 +148,13 @@ static void test_versioned_manifest_grammar_bounds_digest_and_path(void)
 {
     static const char valid_record[] =
         "1|1|1|1|64|0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|"
-        "/InferenceOS/System/shell.elf";
+        "/INFOS/SYSTEM/SHELL.ELF";
     static const char uppercase_digest[] =
         "1|1|1|1|64|0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef|"
-        "/InferenceOS/System/shell.elf";
+        "/INFOS/SYSTEM/SHELL.ELF";
     static const char traversal_path[] =
         "1|1|1|1|64|0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|"
-        "/InferenceOS/System/../shell.elf";
+        "/INFOS/SYSTEM/../SHELL.ELF";
 
     IOS_TEST_ASSERT(manifest_header_is_supported("INFERENCEOS-SYSTEM-MODULES|1"));
     IOS_TEST_ASSERT(!manifest_header_is_supported("INFERENCEOS-SYSTEM-MODULES|2"));

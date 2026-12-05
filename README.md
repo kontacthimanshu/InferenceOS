@@ -123,7 +123,7 @@ Hiding extensions and using hash-based type lookup can reduce some attack surfac
 #### For Example:
 ### An application like Microsoft Word which for example can operate on or work on/with, file type extensions like: *.doc, *.docx, *.jpg, *.img, *.pdf etc etc.
 
-Now since Microsoft Word knows that these are the file extensions it needs to work properly, it would only ask for files having these extensions from InferenceOS but scoped to a folder not for the entire hard disk. And InferenceOS will search the InferenceOS-FS FAT file system by converting the file extensions requested into a hash and search the InferenceOS file system with some very fast hashing based searching algorithm rather than doing just string comparison in a loop. This brings performance gain. The performance gain has to be measured in different forms of computing servers based on InferenceOS would support.
+Now since Microsoft Word knows that these are the file extensions it needs to work properly, it would only ask for files having these extensions from InferenceOS but scoped to a folder not for the entire hard disk. And InferenceOS will search the InferenceOS-FS file system by converting the file extensions requested into a hash and search the InferenceOS file system with some very fast hashing based searching algorithm rather than doing just string comparison in a loop. This brings performance gain. The performance gain has to be measured in different forms of computing servers based on InferenceOS would support.
 
 To illustrate this InferenceOS has two small applications called Doc Files and TXT Files which just show the files types they work on in their window. They are not yet ready to render file content. Notice the images below to see how file extension hiding takes place in CUI and GUI:
 ![GUI Mpde](./assets/images/fileexplorer.png)
@@ -270,6 +270,11 @@ OS-controlled file enumeration
 - A distinct InferenceOS-FS volume with a sparse 64 GiB reference disk, durable save ordering,
   metadata validation, and reboot-persistence workflows.
 - Shell-mediated, opaque application file services that do not expose raw extensions or hashes.
+  Directory listings return process-scoped object handles (never on-disk locations) that are
+  bound to the calling process and the current mount, and are rejected if reused by another
+  process or after a remount. Type-filtered views and searches require a type capability that
+  the kernel mints for a trusted application binding; at boot the DOC Files and TXT Files
+  viewers are bound to the `DOC` and `TXT` types. See [docs/applications.md](docs/applications.md).
 - Reproducible freestanding C17 builds with pinned GCC and Clang profiles.
 - An optional Extension Registry research path that always falls back to authoritative directory
   metadata.
@@ -297,6 +302,11 @@ general-purpose replacement for an established operating system. InferenceOS-FS 
   Windows' own `Format-Volume` creates that partition.
 - **exFAT is not used anywhere.**
 
+> **Upgrading older disks:** the switch to the CRC-32-based checksum raised the companion record
+> version from 1 to 2. A data disk formatted by an earlier build is rejected at mount and must be
+> reformatted with `format <diskN>` (this erases it). The VM in `ReadilyUsableHyperV-VM` has
+> already been rebuilt for the current format.
+
 See [docs/inferenceos-fs.md](docs/inferenceos-fs.md) for the complete on-disk format.
 
 ## Build and validation
@@ -315,7 +325,7 @@ Clone the repository.
 Open an elevated PowerShell window.
 Run from elevated PowerShell:
 
-  Set-Location C:\Users\konta\source\repos\InferenceOS
+  Set-Location <path-to-your-clone>\InferenceOS
 
   & .\tools\image\recreate_hyperv_vm.ps1 `
       -Force `
@@ -324,7 +334,7 @@ Run from elevated PowerShell:
 
 ## Mandatory File System Mounting
 
-- After the InferenceOS has booted up and command prompt is visible. Run following commands to mount the InferenceOS-FS FAT disk.
+- After the InferenceOS has booted up and command prompt is visible. Run following commands to format and mount the InferenceOS-FS data disk.
 
 #### format disk0
 #### mount disk0 /

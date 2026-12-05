@@ -206,7 +206,8 @@ multi-core scheduling and full POSIX process semantics exceed first-release scop
 
 **Decision**: Package Shell, GUI desktop, File Explorer, proprietary test application, and custom
 test application as separate statically linked ELF64 files on the FAT ESP under
-`/InferenceOS/System/`. A versioned `/InferenceOS/System/modules.manifest` lists each required
+`/INFOS/SYSTEM/` (plain uppercase 8.3 names; no long-filename entries). A versioned
+`/INFOS/SYSTEM/MODULES.MAN` lists each required
 module's immutable application identity, role, path, byte length, entry ABI version, and SHA-256
 digest. The UEFI loader reads the manifest, rejects duplicates/unknown required roles, validates
 paths, sizes, ELF64 structure, and digests, allocates pages, and copies every required module before

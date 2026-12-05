@@ -362,9 +362,9 @@ As an external developer, I can build InferenceOS from a clean checkout and laun
 | `0x08` | 8 | ExtensionHashText | Eight uppercase hexadecimal ASCII characters |
 | `0x10` | 4 | RecordCRC32 | CRC-32/ISO-HDLC with this field zeroed |
 | `0x14` | 12 | Reserved1 | Zero in version 1 |
-- **FR-114**: A version-1 companion MUST be recognized only when record type, version, hash algorithm, flags, reserved fields, hash text, and CRC are valid.
+- **FR-114**: A version-2 companion MUST be recognized only when record type, version, hash algorithm, flags, reserved fields, hash text, and CRC are valid.
 - **FR-115**: The companion committed flag MUST be set before the following primary file can be exposed as a healthy committed regular file.
-- **FR-116**: `PrimaryNameChecksum` MUST be calculated over the following primary record's exact 11 stored name bytes using the FAT/VFAT-style rotate-right-and-add 8-bit checksum algorithm.
+- **FR-116**: `PrimaryNameChecksum` MUST be calculated over the following primary record's exact 11 stored name bytes as the low byte of CRC-32/ISO-HDLC. No FAT long-filename (VFAT) checksum is used; a volume declaring companion record version 1 MUST be rejected at mount.
 - **FR-117**: A companion whose primary-name checksum does not match the following primary record MUST be treated as corrupt.
 - **FR-118**: A companion not immediately followed by a valid regular-file primary record MUST be treated as orphaned or corrupt.
 - **FR-119**: A regular-file primary record not immediately preceded by a valid committed companion MUST be treated as incomplete or corrupt.

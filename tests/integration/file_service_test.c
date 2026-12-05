@@ -6,6 +6,17 @@
 #include <inferenceos/fs/file_service.h>
 #include <inferenceos/runtime.h>
 
+/* file_view.c links the handle table, whose host build needs these stubs. */
+ios_u64 x86_64_interrupt_save_disable(void)
+{
+    return 0;
+}
+
+void x86_64_interrupt_restore(ios_u64 previous_flags)
+{
+    (void)previous_flags;
+}
+
 enum {
     TEST_SECTORS = 1024,
     TEST_FAT_ENTRIES = 128,

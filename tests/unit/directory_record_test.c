@@ -52,8 +52,8 @@ static void test_primary_rejects_invalid_layouts(void)
 static void test_companion_exact_layout_and_pair_validation(void)
 {
     static const ios_u8 expected[IOS_FS_COMPANION_RECORD_SIZE] = {
-        0xf1, 1, 1, 1, 3, 0xa3, 0, 0, 'E', '7', '7', '1', 'F', '0', '4', 'F',
-        0xd8, 0x01, 0x34, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        0xf1, 2, 1, 1, 3, 0x42, 0, 0, 'E', '7', '7', '1', 'F', '0', '4', 'F',
+        0x3e, 0x8e, 0xec, 0xd5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     };
     const struct ios_fs_primary primary = report_txt();
     struct ios_fs_primary_disk primary_disk;

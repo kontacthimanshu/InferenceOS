@@ -8,7 +8,7 @@ contains memory-map location/count/descriptor size, framebuffer address/size/str
 information needed only during boot, and a checksum. Invalid or unsupported input halts with a COM1
 diagnostic; unavailable reference graphics boots the CUI and marks GUI unavailable.
 
-Before `ExitBootServices`, the loader MUST parse `/InferenceOS/System/modules.manifest` and load each
+Before `ExitBootServices`, the loader MUST parse `/INFOS/SYSTEM/MODULES.MAN` and load each
 required static ELF64 module from the ESP. Manifest records contain application identity, role,
 normalized absolute ESP path, byte length, entry ABI version, and SHA-256 digest. Boot information
 contains versioned descriptors with identity, role, immutable memory range, length, ABI, and digest.

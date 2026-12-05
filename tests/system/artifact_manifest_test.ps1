@@ -72,11 +72,11 @@ $definitionPath = Join-Path $inputs 'modules.json'
 $definition = [ordered]@{
     schema_version = 1
     modules = @(
-        [ordered]@{ application_identity = 20; role = 'file_explorer'; required = $false; entry_abi_version = 1; source = 'explorer.elf'; esp_path = '/InferenceOS/System/explorer.elf' },
-        [ordered]@{ application_identity = 10; role = 'shell'; required = $true; entry_abi_version = 1; source = 'shell.elf'; esp_path = '/InferenceOS/System/shell.elf' }
+        [ordered]@{ application_identity = 20; role = 'file_explorer'; required = $false; entry_abi_version = 1; source = 'explorer.elf'; esp_path = '/INFOS/SYSTEM/EXPLORER.ELF' },
+        [ordered]@{ application_identity = 10; role = 'shell'; required = $true; entry_abi_version = 1; source = 'shell.elf'; esp_path = '/INFOS/SYSTEM/SHELL.ELF' }
     )
     assets = @(
-        [ordered]@{ kind = 'alpha4_font'; source = 'inferenceos-console-12x24.alpha4'; esp_path = '/InferenceOS/System/inferenceos-console-12x24.alpha4'; license = 'OFL-1.1' }
+        [ordered]@{ kind = 'alpha4_font'; source = 'inferenceos-console-12x24.alpha4'; esp_path = '/INFOS/SYSTEM/CONSOLE.A4F'; license = 'OFL-1.1' }
     )
 }
 [System.IO.File]::WriteAllText(
@@ -87,8 +87,8 @@ $firstModules = Join-Path $caseRoot 'modules-a'
 $secondModules = Join-Path $caseRoot 'modules-b'
 & $moduleBuilder -DefinitionPath $definitionPath -OutputDirectory $firstModules
 & $moduleBuilder -DefinitionPath $definitionPath -OutputDirectory $secondModules
-$firstManifest = Join-Path $firstModules 'InferenceOS/System/modules.manifest'
-$secondManifest = Join-Path $secondModules 'InferenceOS/System/modules.manifest'
+$firstManifest = Join-Path $firstModules 'INFOS/SYSTEM/MODULES.MAN'
+$secondManifest = Join-Path $secondModules 'INFOS/SYSTEM/MODULES.MAN'
 if ((Get-FileHash $firstManifest -Algorithm SHA256).Hash -cne
     (Get-FileHash $secondManifest -Algorithm SHA256).Hash) {
     throw 'Repeated module packaging produced different manifests.'
@@ -102,7 +102,7 @@ foreach ($line in $lines[1..2]) {
     $fields = $line.Split('|')
     if ($fields.Count -ne 7) { throw "Malformed module record '$line'." }
     [uint64]$identity = $fields[0]
-    if ($identity -le $previousIdentity -or $fields[3] -cne '1' -or $fields[6] -notmatch '^/InferenceOS/System/[A-Za-z0-9._-]+$') {
+    if ($identity -le $previousIdentity -or $fields[3] -cne '1' -or $fields[6] -cnotmatch '^/INFOS/SYSTEM/[A-Z0-9_-]{1,8}([.][A-Z0-9_-]{1,3})?$') {
         throw "Invalid sorted/versioned module record '$line'."
     }
     $previousIdentity = $identity
@@ -116,8 +116,8 @@ foreach ($line in $lines[1..2]) {
         throw "Packaged module '$($fields[6])' is not reproducible."
     }
 }
-$firstHashes = Join-Path $firstModules 'InferenceOS/System/modules.sha256'
-$secondHashes = Join-Path $secondModules 'InferenceOS/System/modules.sha256'
+$firstHashes = Join-Path $firstModules 'INFOS/SYSTEM/MODULES.SHA'
+$secondHashes = Join-Path $secondModules 'INFOS/SYSTEM/MODULES.SHA'
 if (-not [System.IO.File]::Exists($firstHashes) -or
     (Get-FileHash $firstHashes -Algorithm SHA256).Hash -cne
         (Get-FileHash $secondHashes -Algorithm SHA256).Hash) {
@@ -125,10 +125,10 @@ if (-not [System.IO.File]::Exists($firstHashes) -or
 }
 $hashLines = @(Get-Content -LiteralPath $firstHashes)
 if ($hashLines.Count -ne 5 -or $hashLines[0] -cne 'INFERENCEOS-SYSTEM-HASHES|1' -or
-    -not ($hashLines -match '/InferenceOS/System/inferenceos-console-12x24[.]alpha4$')) {
+    -not ($hashLines -match '/INFOS/SYSTEM/CONSOLE[.]A4F$')) {
     throw 'System hashes do not cover the modules, manifest, and licensed alpha font.'
 }
-$packagedFont = Join-Path $firstModules 'InferenceOS/System/inferenceos-console-12x24.alpha4'
+$packagedFont = Join-Path $firstModules 'INFOS/SYSTEM/CONSOLE.A4F'
 if ((Get-FileHash $packagedFont -Algorithm SHA256).Hash -cne
     (Get-FileHash $font -Algorithm SHA256).Hash) {
     throw 'The packaged alpha font differs from its generated target asset.'
@@ -145,6 +145,63 @@ $espB = Join-Path $caseRoot 'esp-b.img'
 $espDigest = (Get-FileHash $espA -Algorithm SHA256).Hash
 if ($espDigest -cne (Get-FileHash $espB -Algorithm SHA256).Hash) {
     throw 'Repeated ESP packaging is not byte-for-byte reproducible.'
+}
+function Get-EspShortEntries([string]$ImagePath) {
+    [byte[]]$image = [System.IO.File]::ReadAllBytes($ImagePath)
+    $sectorSize = [BitConverter]::ToUInt16($image, 11)
+    $clusterSize = $sectorSize * $image[13]
+    $reserved = [BitConverter]::ToUInt16($image, 14)
+    $fatSectors = [BitConverter]::ToUInt32($image, 36)
+    $fatOffset = $reserved * $sectorSize
+    $dataOffset = ($reserved + $image[16] * $fatSectors) * $sectorSize
+    $found = [System.Collections.Generic.List[string]]::new()
+    $pending = [System.Collections.Generic.Queue[object]]::new()
+    $pending.Enqueue(@([BitConverter]::ToUInt32($image, 44), ''))
+    while ($pending.Count -gt 0) {
+        $item = $pending.Dequeue()
+        [uint32]$cluster = $item[0]
+        $done = $false
+        while (-not $done -and $cluster -ge 2 -and $cluster -lt 0x0ffffff8) {
+            $base = $dataOffset + ($cluster - 2) * $clusterSize
+            for ($offset = 0; $offset -lt $clusterSize; $offset += 32) {
+                $first = $image[$base + $offset]
+                if ($first -eq 0) { $done = $true; break }
+                $attributes = $image[$base + $offset + 11]
+                if ($attributes -eq 0x0f) {
+                    throw "ESP contains a long-filename entry under '$($item[1])/'."
+                }
+                $raw = [System.Text.Encoding]::ASCII.GetString($image, $base + $offset, 11)
+                if ($raw -ceq '.          ' -or $raw -ceq '..         ') { continue }
+                if ($image[$base + $offset + 12] -ne 0) {
+                    throw "ESP entry '$raw' uses reserved case flags."
+                }
+                $name = $raw.Substring(0, 8).TrimEnd()
+                $extension = $raw.Substring(8, 3).TrimEnd()
+                if ($extension) { $name += ".$extension" }
+                if ($name -cnotmatch '^[A-Z0-9_-]{1,8}([.][A-Z0-9_-]{1,3})?$') {
+                    throw "ESP entry '$raw' is not an uppercase 8.3 name."
+                }
+                $path = "$($item[1])/$name"
+                $found.Add($path)
+                if (($attributes -band 0x10) -ne 0) {
+                    $child = ([uint32][BitConverter]::ToUInt16($image, $base + $offset + 20) -shl 16) -bor
+                        [BitConverter]::ToUInt16($image, $base + $offset + 26)
+                    $pending.Enqueue(@($child, $path))
+                }
+            }
+            $cluster = [BitConverter]::ToUInt32($image, $fatOffset + $cluster * 4) -band 0x0fffffff
+        }
+    }
+    return $found
+}
+$espEntries = Get-EspShortEntries $espA
+foreach ($expected in @(
+        '/EFI/BOOT/BOOTX64.EFI', '/INFOS/KERNEL/KERNEL.ELF', '/INFOS/SYSTEM/SHELL.ELF',
+        '/INFOS/SYSTEM/EXPLORER.ELF', '/INFOS/SYSTEM/CONSOLE.A4F', '/INFOS/SYSTEM/MODULES.MAN',
+        '/INFOS/SYSTEM/MODULES.SHA')) {
+    if (-not $espEntries.Contains($expected)) {
+        throw "ESP is missing the 8.3 entry '$expected'."
+    }
 }
 $espManifestA = "$espA.manifest.json"
 $espManifestB = "$espB.manifest.json"

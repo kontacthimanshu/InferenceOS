@@ -85,6 +85,8 @@ struct ios_kernel_runtime_state {
     ios_type_icon_capability generic_file_capability;
     ios_type_icon_capability doc_type_capability;
     ios_type_icon_capability txt_type_capability;
+    ios_handle doc_type_handle;
+    ios_handle txt_type_handle;
     struct ios_application_binding_registry bindings;
     struct ios_type_capability_service type_capabilities;
     struct ios_file_view_service file_view;
@@ -780,6 +782,60 @@ static void shell_stop_module(ios_u32 role, void *context)
     (void)context;
 }
 
+static ios_status runtime_resolve_process(
+    void *context,
+    ios_u64 process_id,
+    ios_u64 application_identity,
+    const struct ios_process **process
+)
+{
+    const struct ios_kernel_runtime_state *state = context;
+    const struct ios_process *candidates[IOS_MODULE_ROLE_TEST_APPLICATION + 3];
+    ios_size count = 0;
+    if (state == NULL || process == NULL) return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
+    *process = NULL;
+    for (ios_size role = 0; role <= IOS_MODULE_ROLE_TEST_APPLICATION; ++role) {
+        candidates[count++] = state->role_process[role];
+    }
+    candidates[count++] = state->doc_viewer_process;
+    candidates[count++] = state->txt_viewer_process;
+    for (ios_size index = 0; index < count; ++index) {
+        if (candidates[index] != NULL && candidates[index]->process_id == process_id
+            && candidates[index]->application_identity == application_identity) {
+            *process = candidates[index];
+            return IOS_OK;
+        }
+    }
+    return IOS_ERROR(IOS_E_ACCESS_DENIED);
+}
+
+/* Binds a viewer application to one file type and mints its process-scoped capability. */
+static ios_status grant_viewer_type(
+    struct ios_kernel_runtime_state *state,
+    struct ios_process *process,
+    ios_type_icon_capability catalog_capability,
+    ios_handle *handle
+)
+{
+    ios_u64 internal_type_identity;
+    ios_status status;
+    *handle = IOS_INVALID_HANDLE;
+    if (process == NULL || catalog_capability == IOS_INVALID_TYPE_ICON_CAPABILITY) {
+        return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
+    }
+    status = ios_type_catalog_resolve_identity(
+        &state->type_catalog, catalog_capability, &internal_type_identity
+    );
+    if (IOS_FAILED(status)) return status;
+    status = ios_application_bindings_register(
+        &state->bindings, process->application_identity, internal_type_identity
+    );
+    if (IOS_FAILED(status) && status != IOS_ERROR(IOS_E_ALREADY_EXISTS)) return status;
+    return ios_type_capability_mint(
+        &state->type_capabilities, process, catalog_capability, handle
+    );
+}
+
 static ios_status shell_file_view_dispatch(
     void *context,
     ios_u64 caller_process_id,
@@ -1083,14 +1139,14 @@ static ios_status start_file_explorer_view(struct ios_kernel_runtime_state *stat
         || !state->shell.gui_running) return IOS_ERROR(IOS_E_INVALID_STATE);
     provider = ios_file_explorer_client_provider(&state->file_explorer);
     status = ios_file_explorer_model_initialize(
-        &state->file_explorer_model, provider, IOS_VFS_ROOT_OBJECT_ID
+        &state->file_explorer_model, provider, IOS_SHELL_ROOT_DIRECTORY_HANDLE
     );
     if (status == IOS_ERROR(IOS_E_NOT_FOUND)
         || status == IOS_ERROR(IOS_E_NOT_SUPPORTED)
         || status == IOS_ERROR(IOS_E_INVALID_STATE)) {
         memset(&state->file_explorer_model, 0, sizeof(state->file_explorer_model));
         state->file_explorer_model.provider = provider;
-        state->file_explorer_model.directory_handle = IOS_VFS_ROOT_OBJECT_ID;
+        state->file_explorer_model.directory_handle = IOS_SHELL_ROOT_DIRECTORY_HANDLE;
         status = IOS_OK;
     }
     if (IOS_FAILED(status)) return status;
@@ -1182,7 +1238,7 @@ static ios_status start_doc_viewer_view(struct ios_kernel_runtime_state *state)
 
     if (state->doc_viewer_view_running) return IOS_OK;
     if (!state->doc_viewer_ready || state->doc_viewer_process == NULL
-        || state->doc_type_capability == IOS_INVALID_TYPE_ICON_CAPABILITY
+        || state->doc_type_handle == IOS_INVALID_HANDLE
         || state->shell.config.font == NULL || !state->shell.gui_running) {
         return IOS_ERROR(IOS_E_INVALID_STATE);
     }
@@ -1192,8 +1248,8 @@ static ios_status start_doc_viewer_view(struct ios_kernel_runtime_state *state)
         &state->shell_service,
         resolve_file_explorer_icon,
         state,
-        IOS_VFS_ROOT_OBJECT_ID,
-        state->doc_type_capability,
+        IOS_SHELL_ROOT_DIRECTORY_HANDLE,
+        state->doc_type_handle,
         (struct ios_graphics_surface){
             doc_viewer_pixels,
             IOS_RUNTIME_DOC_VIEWER_WIDTH,
@@ -1289,7 +1345,7 @@ static ios_status start_txt_viewer_view(struct ios_kernel_runtime_state *state)
 
     if (state->txt_viewer_view_running) return IOS_OK;
     if (!state->txt_viewer_ready || state->txt_viewer_process == NULL
-        || state->txt_type_capability == IOS_INVALID_TYPE_ICON_CAPABILITY
+        || state->txt_type_handle == IOS_INVALID_HANDLE
         || state->shell.config.font == NULL || !state->shell.gui_running) {
         return IOS_ERROR(IOS_E_INVALID_STATE);
     }
@@ -1299,8 +1355,8 @@ static ios_status start_txt_viewer_view(struct ios_kernel_runtime_state *state)
         &state->shell_service,
         resolve_file_explorer_icon,
         state,
-        IOS_VFS_ROOT_OBJECT_ID,
-        state->txt_type_capability,
+        IOS_SHELL_ROOT_DIRECTORY_HANDLE,
+        state->txt_type_handle,
         (struct ios_graphics_surface){
             txt_viewer_pixels,
             IOS_RUNTIME_TXT_VIEWER_WIDTH,
@@ -1441,6 +1497,20 @@ static ios_status initialize_modules_and_services(struct ios_kernel_runtime_stat
         state->generic_file_capability
     );
     if (IOS_FAILED(status)) return status;
+    status = ios_file_view_service_set_type_authority(
+        &state->file_view, &state->type_capabilities, runtime_resolve_process, state
+    );
+    if (IOS_FAILED(status)) return status;
+    if (state->doc_viewer_ready && IOS_FAILED(grant_viewer_type(
+            state, state->doc_viewer_process, state->doc_type_capability,
+            &state->doc_type_handle))) {
+        state->doc_viewer_ready = false;
+    }
+    if (state->txt_viewer_ready && IOS_FAILED(grant_viewer_type(
+            state, state->txt_viewer_process, state->txt_type_capability,
+            &state->txt_type_handle))) {
+        state->txt_viewer_ready = false;
+    }
     status = ios_file_command_service_initialize(
         &state->file_commands, &state->file_view, &state->path
     );

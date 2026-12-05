@@ -297,7 +297,7 @@ As an external developer, I can build InferenceOS from a clean checkout and laun
 | `0x034` | 4 | VolumeSerial | Non-security volume identifier |
 | `0x038` | 11 | VolumeLabel | Uppercase ASCII, space padded |
 | `0x043` | 1 | HashAlgorithmId | `1` for FNV-1a-32 |
-| `0x044` | 2 | CompanionRecordVersion | `1` |
+| `0x044` | 2 | CompanionRecordVersion | `2` |
 | `0x046` | 2 | RegistryRecordVersion | `1` |
 | `0x048` | 4 | SuperblockCRC32 | CRC-32/ISO-HDLC with this field zeroed |
 | `0x04C` | 4 | ReservedHeader | Zero in version 1 |

@@ -37,7 +37,7 @@ static bool parse_digest(const char *text, ios_size length, ios_u8 digest[32])
 
 static bool path_to_uefi(const char *begin, const char *end, efi_char16 path[MANIFEST_PATH_MAX + 1])
 {
-    static const char prefix[] = "/InferenceOS/System/";
+    static const char prefix[] = "/INFOS/SYSTEM/";
     const ios_size length = (ios_size)(end - begin);
     if (length <= sizeof(prefix) - 1 || length > MANIFEST_PATH_MAX
         || strncmp(begin, prefix, sizeof(prefix) - 1) != 0 || begin[length - 1] == '/') {

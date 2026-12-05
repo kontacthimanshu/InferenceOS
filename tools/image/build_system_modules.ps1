@@ -74,8 +74,8 @@ function Get-NormalizedEspPath([string]$Path) {
     if (-not $normalized.StartsWith('/') -or $normalized.Contains('//') -or
         $normalized.Contains('/./') -or $normalized.Contains('/../') -or
         $normalized.EndsWith('/') -or $normalized.Length -gt 255 -or
-        $normalized -notmatch '^/InferenceOS/System/[A-Za-z0-9._-]+$') {
-        throw "Invalid ESP path '$Path'. Use /InferenceOS/System/<file>."
+        $normalized -cnotmatch '^/INFOS/SYSTEM/[A-Z0-9_-]{1,8}([.][A-Z0-9_-]{1,3})?$') {
+        throw "Invalid ESP path '$Path'. Use /INFOS/SYSTEM/<NAME.EXT> with an uppercase 8.3 file name."
     }
     return $normalized
 }
@@ -194,7 +194,7 @@ foreach ($record in ($records | Sort-Object Identity)) {
     $requiredValue = if ($record.Required) { 1 } else { 0 }
     $lines.Add("$($record.Identity)|$($record.Role)|$requiredValue|$($record.Abi)|$($record.Length)|$($record.Digest)|$($record.EspPath)")
 }
-$manifestPath = Join-Path $outputRoot "InferenceOS/System/modules.manifest"
+$manifestPath = Join-Path $outputRoot "INFOS/SYSTEM/MODULES.MAN"
 $manifestText = ($lines -join "`n") + "`n"
 [System.IO.File]::WriteAllText($manifestPath, $manifestText, [System.Text.UTF8Encoding]::new($false))
 
@@ -213,8 +213,8 @@ foreach ($record in ($packagedRecords | Sort-Object EspPath)) {
 }
 $manifestFile = Get-Item -LiteralPath $manifestPath
 $manifestDigest = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
-$hashLines.Add("$manifestDigest|$([uint64]$manifestFile.Length)|/InferenceOS/System/modules.manifest")
-$hashPath = Join-Path $outputRoot 'InferenceOS/System/modules.sha256'
+$hashLines.Add("$manifestDigest|$([uint64]$manifestFile.Length)|/INFOS/SYSTEM/MODULES.MAN")
+$hashPath = Join-Path $outputRoot 'INFOS/SYSTEM/MODULES.SHA'
 [System.IO.File]::WriteAllText(
     $hashPath, ($hashLines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false)
 )

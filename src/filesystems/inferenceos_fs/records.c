@@ -144,15 +144,14 @@ ios_status ios_fs_extension_query_canonicalize(
     return count == 0 ? IOS_ERROR(IOS_E_INVALID_ARGUMENT) : IOS_OK;
 }
 
+/*
+ * Companion-to-primary association checksum (companion record version 2):
+ * the low byte of CRC-32/ISO-HDLC over the exact 11 stored name bytes.
+ */
 ios_u8 ios_fs_primary_name_checksum(const ios_u8 name[IOS_FS_NAME_SIZE])
 {
-    ios_u8 checksum = 0;
     if (name == NULL) return 0;
-    for (ios_size index = 0; index < IOS_FS_NAME_SIZE; ++index) {
-        checksum = (ios_u8)(((checksum & 1U) != 0U ? 0x80U : 0U)
-                            + (checksum >> 1) + name[index]);
-    }
-    return checksum;
+    return (ios_u8)(ios_fs_crc32_iso_hdlc(name, IOS_FS_NAME_SIZE) & UINT32_C(0xff));
 }
 
 ios_status ios_fs_primary_encode(

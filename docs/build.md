@@ -83,10 +83,12 @@ cmake --build --preset gcc-debug --target inferenceos-test-disk
 Outputs are created under `build/gcc-debug/artifacts/`:
 
 - the project-built `BOOTX64.EFI`, `kernel.elf`, and eight static application ELFs;
-- `inferenceos-esp.img`, a deterministic FAT32 ESP;
+- `inferenceos-esp.img`, a deterministic FAT32 ESP that contains only uppercase 8.3 names and no
+  long-filename entries (`/EFI/BOOT/BOOTX64.EFI`, `/INFOS/KERNEL/KERNEL.ELF`, and
+  `/INFOS/SYSTEM/*`);
 - `inferenceos-persistent.raw`, a sparse 64 GiB logical disk;
-- target-generated version-1 `system_modules.json`, packaged modules, `modules.manifest`, and
-  `modules.sha256`;
+- target-generated version-1 `system_modules.json`, packaged modules, `MODULES.MAN`, and
+  `MODULES.SHA` under `system-modules/INFOS/SYSTEM/`;
 - the generated, kernel-embedded `fonts/inferenceos-console-12x24.alpha4` asset and its packaged copy;
 - kernel/application `*.map` and sorted `*.sym` debugging artifacts, plus `BOOTX64.map`;
 - `*.manifest.json` image sidecars containing canonical recipes and content identities.

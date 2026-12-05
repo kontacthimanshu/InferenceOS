@@ -47,6 +47,105 @@ static ios_u64 type_identity_prefilter(ios_u64 identity)
     return hash;
 }
 
+#define FILE_VIEW_TOKEN_SLOT_BITS 16U
+#define FILE_VIEW_TOKEN_SLOT_MASK UINT64_C(0xffff)
+
+static ios_u64 encode_object_token(ios_size slot, ios_u32 generation)
+{
+    return ((ios_u64)generation << FILE_VIEW_TOKEN_SLOT_BITS) | (ios_u64)(slot + 1U);
+}
+
+static ios_u32 next_token_generation(struct ios_file_view_service *service)
+{
+    if (++service->next_token_generation == 0) service->next_token_generation = 1;
+    return service->next_token_generation;
+}
+
+/*
+ * Returns the caller's existing token for the object when there is one, so
+ * repeated listings keep stable handles; otherwise fills a free slot or
+ * recycles the next slot in round-robin order, which invalidates its token.
+ */
+static ios_status issue_object_token(
+    struct ios_file_view_service *service,
+    ios_u64 owner_process_id,
+    ios_u64 owner_application_identity,
+    ios_u32 mount_generation,
+    const struct ios_vfs_directory_entry *source,
+    ios_u64 *token
+)
+{
+    struct ios_file_view_object_token *selected = NULL;
+    ios_size selected_index = 0;
+    for (ios_size index = 0; index < IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY; ++index) {
+        const struct ios_file_view_object_token *entry = &service->tokens[index];
+        if (entry->occupied && entry->owner_process_id == owner_process_id
+            && entry->owner_application_identity == owner_application_identity
+            && entry->mount_generation == mount_generation
+            && entry->object_identity == source->object_identity
+            && entry->kind == source->kind) {
+            *token = encode_object_token(index, entry->generation);
+            return IOS_OK;
+        }
+    }
+    for (ios_size index = 0; index < IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY; ++index) {
+        if (!service->tokens[index].occupied) {
+            selected = &service->tokens[index];
+            selected_index = index;
+            break;
+        }
+    }
+    if (selected == NULL) {
+        selected_index = service->next_token_eviction;
+        selected = &service->tokens[selected_index];
+        service->next_token_eviction =
+            (service->next_token_eviction + 1U) % IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY;
+    }
+    *selected = (struct ios_file_view_object_token){
+        .owner_process_id = owner_process_id,
+        .owner_application_identity = owner_application_identity,
+        .object_identity = source->object_identity,
+        .mount_generation = mount_generation,
+        .generation = next_token_generation(service),
+        .kind = source->kind,
+        .occupied = true
+    };
+    *token = encode_object_token(selected_index, selected->generation);
+    return IOS_OK;
+}
+
+static ios_status resolve_directory_token(
+    const struct ios_file_view_service *service,
+    const struct ios_vfs_mount *mount,
+    ios_u64 caller_process_id,
+    ios_u64 caller_application_identity,
+    ios_u64 token,
+    ios_u64 *directory_identity
+)
+{
+    const ios_u64 encoded_slot = token & FILE_VIEW_TOKEN_SLOT_MASK;
+    const ios_u64 generation = token >> FILE_VIEW_TOKEN_SLOT_BITS;
+    const struct ios_file_view_object_token *entry;
+    if (token == IOS_SHELL_ROOT_DIRECTORY_HANDLE) {
+        *directory_identity = mount->root->identity;
+        return IOS_OK;
+    }
+    if (encoded_slot == 0 || encoded_slot > IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY
+        || generation == 0 || generation > UINT32_MAX) {
+        return IOS_ERROR(IOS_E_BAD_HANDLE);
+    }
+    entry = &service->tokens[encoded_slot - 1U];
+    if (!entry->occupied || entry->generation != (ios_u32)generation
+        || entry->owner_process_id != caller_process_id
+        || entry->owner_application_identity != caller_application_identity
+        || entry->mount_generation != mount->generation) {
+        return IOS_ERROR(IOS_E_BAD_HANDLE);
+    }
+    if (entry->kind != IOS_VFS_OBJECT_DIRECTORY) return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
+    *directory_identity = entry->object_identity;
+    return IOS_OK;
+}
+
 static ios_status make_safe_entry(
     const struct ios_file_view_service *service,
     const struct ios_vfs_directory_entry *source,
@@ -96,11 +195,27 @@ ios_status ios_file_view_service_initialize(
         )) || fallback_icon != IOS_ICON_GENERIC_FILE) {
         return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
     }
-    *service = (struct ios_file_view_service){
-        .mount_registry = mount_registry,
-        .type_catalog = type_catalog,
-        .generic_file_capability = generic_file_capability
-    };
+    memset(service, 0, sizeof(*service));
+    service->mount_registry = mount_registry;
+    service->type_catalog = type_catalog;
+    service->generic_file_capability = generic_file_capability;
+    return IOS_OK;
+}
+
+ios_status ios_file_view_service_set_type_authority(
+    struct ios_file_view_service *service,
+    const struct ios_type_capability_service *type_capabilities,
+    ios_file_view_process_resolver resolve_process,
+    void *resolve_process_context
+)
+{
+    if (service == NULL || service->mount_registry == NULL || type_capabilities == NULL
+        || resolve_process == NULL) {
+        return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
+    }
+    service->type_capabilities = type_capabilities;
+    service->resolve_process = resolve_process;
+    service->resolve_process_context = resolve_process_context;
     return IOS_OK;
 }
 
@@ -116,8 +231,10 @@ ios_status ios_file_view_dispatch(
     struct ios_file_view_service *service = context;
     struct ios_vfs_directory_entry candidates[IOS_SHELL_FILE_VIEW_REPLY_CAPACITY];
     struct ios_vfs_mount *mount;
+    ios_type_icon_capability presentation_capability = IOS_INVALID_TYPE_ICON_CAPABILITY;
     ios_u64 requested_type = 0;
     ios_u64 requested_prefilter = 0;
+    ios_u64 directory_identity;
     ios_u64 next_continuation;
     ios_size candidate_count;
     ios_status status;
@@ -130,22 +247,44 @@ ios_status ios_file_view_dispatch(
         return IOS_ERROR(IOS_E_INVALID_ARGUMENT);
     }
     if (operation != IOS_SHELL_DIRECTORY_VIEW) {
-        status = ios_type_catalog_resolve_identity(
-            service->type_catalog, request->type_icon_capability, &requested_type
+        const struct ios_process *process = NULL;
+        if (service->type_capabilities == NULL || service->resolve_process == NULL) {
+            return IOS_ERROR(IOS_E_ACCESS_DENIED);
+        }
+        status = service->resolve_process(
+            service->resolve_process_context, caller_process_id,
+            caller_application_identity, &process
+        );
+        if (IOS_FAILED(status)) return status;
+        if (process == NULL || process->process_id != caller_process_id
+            || process->application_identity != caller_application_identity) {
+            return IOS_ERROR(IOS_E_ACCESS_DENIED);
+        }
+        status = ios_type_capability_resolve(
+            service->type_capabilities, process,
+            (ios_handle)request->type_icon_capability,
+            &requested_type, &presentation_capability
         );
         if (IOS_FAILED(status)) return status;
         requested_prefilter = type_identity_prefilter(requested_type);
     }
     mount = vfs_root_mount(service->mount_registry);
     if (mount == NULL) return IOS_ERROR(IOS_E_NOT_FOUND);
+    status = resolve_directory_token(
+        service, mount, caller_process_id, caller_application_identity,
+        request->directory_handle, &directory_identity
+    );
+    if (IOS_FAILED(status)) return status;
     status = vfs_enumerate(
-        mount, request->directory_handle, request->continuation, candidates,
+        mount, directory_identity, request->continuation, candidates,
         request->maximum_items, &candidate_count, &next_continuation
     );
     if (IOS_FAILED(status)) return status;
     reply->item_count = 0;
     reply->continuation = next_continuation;
     for (ios_size index = 0; index < candidate_count; ++index) {
+        struct ios_display_safe_entry *entry = &reply->entries[reply->item_count];
+        ios_u64 token;
         status = validate_vfs_entry(&candidates[index]);
         if (IOS_FAILED(status)) return status;
         const bool directory = candidates[index].kind == IOS_VFS_OBJECT_DIRECTORY;
@@ -156,10 +295,15 @@ ios_status ios_file_view_dispatch(
             continue;
         }
         status = make_safe_entry(
-            service, &candidates[index], request->type_icon_capability,
-            &reply->entries[reply->item_count]
+            service, &candidates[index], presentation_capability, entry
         );
         if (IOS_FAILED(status)) return status;
+        status = issue_object_token(
+            service, caller_process_id, caller_application_identity, mount->generation,
+            &candidates[index], &token
+        );
+        if (IOS_FAILED(status)) return status;
+        entry->object_handle = token;
         ++reply->item_count;
     }
     return IOS_OK;

@@ -13,6 +13,61 @@ enum {
 #define TEXT_PREFILTER UINT64_C(0xe771f04f)
 #define IMAGE_PREFILTER UINT64_C(0xaceadefc)
 
+enum {
+    CALLER_PROCESS = 41,
+    CALLER_APPLICATION = 43,
+    OTHER_PROCESS = 51,
+    OTHER_APPLICATION = 53
+};
+
+static struct ios_application_binding_registry g_bindings;
+static struct ios_type_capability_service g_type_capabilities;
+static struct ios_process g_process;
+static struct ios_process g_other_process;
+static ios_handle g_text_handle;
+static ios_handle g_image_handle;
+
+ios_u64 x86_64_interrupt_save_disable(void)
+{
+    return 0;
+}
+
+void x86_64_interrupt_restore(ios_u64 previous_flags)
+{
+    (void)previous_flags;
+}
+
+static ios_status resolve_process(
+    void *context,
+    ios_u64 process_id,
+    ios_u64 application_identity,
+    const struct ios_process **process
+)
+{
+    const struct ios_process *candidates[] = { &g_process, &g_other_process };
+    (void)context;
+    for (ios_size index = 0; index < IOS_ARRAY_COUNT(candidates); ++index) {
+        if (candidates[index]->process_id == process_id
+            && candidates[index]->application_identity == application_identity) {
+            *process = candidates[index];
+            return IOS_OK;
+        }
+    }
+    return IOS_ERROR(IOS_E_ACCESS_DENIED);
+}
+
+static void initialize_process(
+    struct ios_process *process, ios_u64 process_id, ios_u64 application_identity
+)
+{
+    *process = (struct ios_process){
+        .process_id = process_id,
+        .application_identity = application_identity,
+        .state = IOS_PROCESS_RUNNABLE
+    };
+    IOS_TEST_ASSERT_STATUS(handle_table_initialize(&process->handles, process_id), IOS_OK);
+}
+
 struct fake_directory {
     struct ios_vfs_directory_entry entries[4];
     struct ios_vfs_directory_entry nested_entries[4];
@@ -149,12 +204,38 @@ static void initialize_stack(
         ios_file_view_service_initialize(
             service, registry, catalog, generic_capability
         ), IOS_OK);
+
+    /* The caller may handle text and images; the other application only images. */
+    ios_application_bindings_initialize(&g_bindings);
+    IOS_TEST_ASSERT_STATUS(
+        ios_application_bindings_register(&g_bindings, CALLER_APPLICATION, TEXT_TYPE), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_application_bindings_register(&g_bindings, CALLER_APPLICATION, IMAGE_TYPE), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_application_bindings_register(&g_bindings, OTHER_APPLICATION, IMAGE_TYPE), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_capability_service_initialize(&g_type_capabilities, &g_bindings, catalog),
+        IOS_OK);
+    initialize_process(&g_process, CALLER_PROCESS, CALLER_APPLICATION);
+    initialize_process(&g_other_process, OTHER_PROCESS, OTHER_APPLICATION);
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_capability_mint(
+            &g_type_capabilities, &g_process, *text_capability, &g_text_handle), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_capability_mint(
+            &g_type_capabilities, &g_process, *image_capability, &g_image_handle), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_file_view_service_set_type_authority(
+            service, &g_type_capabilities, resolve_process, NULL), IOS_OK);
 }
 
-static ios_status dispatch(
+static ios_status dispatch_as(
     struct ios_file_view_service *service,
+    ios_u64 process_id,
+    ios_u64 application_identity,
     enum ios_shell_operation operation,
-    ios_type_icon_capability type_capability,
+    ios_u64 directory_handle,
+    ios_u64 type_capability,
     ios_u64 continuation,
     ios_u16 maximum_items,
     struct ios_shell_file_view_reply *reply
@@ -163,7 +244,7 @@ static ios_status dispatch(
     const struct ios_shell_file_view_request request = {
         .size = sizeof(request),
         .version = IOS_SHELL_PROTOCOL_VERSION,
-        .directory_handle = IOS_VFS_ROOT_OBJECT_ID,
+        .directory_handle = directory_handle,
         .type_icon_capability = type_capability,
         .continuation = continuation,
         .maximum_items = maximum_items
@@ -171,7 +252,24 @@ static ios_status dispatch(
     *reply = (struct ios_shell_file_view_reply){
         .size = sizeof(*reply), .version = IOS_SHELL_PROTOCOL_VERSION
     };
-    return ios_file_view_dispatch(service, 41, 43, operation, &request, reply);
+    return ios_file_view_dispatch(
+        service, process_id, application_identity, operation, &request, reply
+    );
+}
+
+static ios_status dispatch(
+    struct ios_file_view_service *service,
+    enum ios_shell_operation operation,
+    ios_u64 type_capability,
+    ios_u64 continuation,
+    ios_u16 maximum_items,
+    struct ios_shell_file_view_reply *reply
+)
+{
+    return dispatch_as(
+        service, CALLER_PROCESS, CALLER_APPLICATION, operation,
+        IOS_SHELL_ROOT_DIRECTORY_HANDLE, type_capability, continuation, maximum_items, reply
+    );
 }
 
 static void test_directory_view_returns_bounded_display_safe_entries(void)
@@ -220,7 +318,7 @@ static void test_type_and_search_use_binary_hash_then_verify_exact_identity(void
         &text_capability, &image_capability
     );
     IOS_TEST_ASSERT_STATUS(
-        dispatch(&service, IOS_SHELL_TYPE_VIEW, text_capability, 0, 4, &reply), IOS_OK);
+        dispatch(&service, IOS_SHELL_TYPE_VIEW, g_text_handle, 0, 4, &reply), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 3);
     IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "REPORT") == 0);
     IOS_TEST_ASSERT(strcmp(reply.entries[1].display_name, "NOTES") == 0);
@@ -229,7 +327,7 @@ static void test_type_and_search_use_binary_hash_then_verify_exact_identity(void
 
     directory.entries[0].type_prefilter = IMAGE_PREFILTER;
     IOS_TEST_ASSERT_STATUS(
-        dispatch(&service, IOS_SHELL_TYPE_VIEW, text_capability, 0, 4, &reply), IOS_OK);
+        dispatch(&service, IOS_SHELL_TYPE_VIEW, g_text_handle, 0, 4, &reply), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 2);
     IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "NOTES") == 0);
     IOS_TEST_ASSERT(strcmp(reply.entries[1].display_name, "DOCS") == 0);
@@ -237,7 +335,7 @@ static void test_type_and_search_use_binary_hash_then_verify_exact_identity(void
     directory.entries[0].type_prefilter = TEXT_PREFILTER;
     directory.entries[1].type_prefilter = TEXT_PREFILTER;
     IOS_TEST_ASSERT_STATUS(
-        dispatch(&service, IOS_SHELL_TYPE_VIEW, text_capability, 0, 4, &reply), IOS_OK);
+        dispatch(&service, IOS_SHELL_TYPE_VIEW, g_text_handle, 0, 4, &reply), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 3);
     IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "REPORT") == 0);
     IOS_TEST_ASSERT(strcmp(reply.entries[1].display_name, "NOTES") == 0);
@@ -245,7 +343,7 @@ static void test_type_and_search_use_binary_hash_then_verify_exact_identity(void
 
     directory.entries[1].type_prefilter = IMAGE_PREFILTER;
     IOS_TEST_ASSERT_STATUS(
-        dispatch(&service, IOS_SHELL_SEARCH, image_capability, 0, 4, &reply), IOS_OK);
+        dispatch(&service, IOS_SHELL_SEARCH, g_image_handle, 0, 4, &reply), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 1);
     IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "CHART") == 0);
 }
@@ -267,11 +365,11 @@ static void test_pagination_and_forged_type_capability_are_bounded(void)
         &text_capability, &image_capability
     );
     IOS_TEST_ASSERT_STATUS(
-        dispatch(&service, IOS_SHELL_TYPE_VIEW, text_capability, 0, 2, &reply), IOS_OK);
+        dispatch(&service, IOS_SHELL_TYPE_VIEW, g_text_handle, 0, 2, &reply), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 1 && reply.continuation == 2);
     IOS_TEST_ASSERT_STATUS(
         dispatch(
-            &service, IOS_SHELL_TYPE_VIEW, text_capability,
+            &service, IOS_SHELL_TYPE_VIEW, g_text_handle,
             reply.continuation, 2, &reply
         ), IOS_OK);
     IOS_TEST_ASSERT(reply.item_count == 2 && reply.continuation == 0);
@@ -477,6 +575,198 @@ static void test_display_path_resolution_fails_closed_on_incomplete_or_duplicate
         IOS_ERROR(IOS_E_CORRUPT));
 }
 
+static void test_replies_carry_process_scoped_tokens_not_object_identities(void)
+{
+    struct fake_directory directory;
+    struct ios_block_device device;
+    struct ios_vfs_object root;
+    struct ios_vfs_mount mount;
+    struct ios_vfs_mount_registry registry;
+    struct ios_type_catalog catalog;
+    struct ios_file_view_service service;
+    struct ios_shell_file_view_reply reply;
+    ios_type_icon_capability text_capability;
+    ios_type_icon_capability image_capability;
+    ios_u64 tokens[4];
+    initialize_stack(
+        &directory, &device, &root, &mount, &registry, &catalog, &service,
+        &text_capability, &image_capability
+    );
+    IOS_TEST_ASSERT_STATUS(
+        dispatch(&service, IOS_SHELL_DIRECTORY_VIEW, 0, 0, 4, &reply), IOS_OK);
+    IOS_TEST_ASSERT(reply.item_count == 4);
+    for (ios_size index = 0; index < reply.item_count; ++index) {
+        tokens[index] = reply.entries[index].object_handle;
+        IOS_TEST_ASSERT(tokens[index] != 0);
+        IOS_TEST_ASSERT(tokens[index] != directory.entries[index].object_identity);
+        for (ios_size other = 0; other < index; ++other) {
+            IOS_TEST_ASSERT(tokens[other] != tokens[index]);
+        }
+    }
+
+    /* Re-listing returns the same tokens, so held handles stay usable. */
+    IOS_TEST_ASSERT_STATUS(
+        dispatch(&service, IOS_SHELL_DIRECTORY_VIEW, 0, 0, 4, &reply), IOS_OK);
+    for (ios_size index = 0; index < reply.item_count; ++index) {
+        IOS_TEST_ASSERT(reply.entries[index].object_handle == tokens[index]);
+    }
+
+    /* The issued directory token navigates; the raw identity does not. */
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, CALLER_PROCESS, CALLER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            tokens[3], 0, 0, 4, &reply
+        ), IOS_OK);
+    IOS_TEST_ASSERT(reply.item_count == 1);
+    IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "NOTE") == 0);
+    const ios_size calls_before_forgery = directory.calls;
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, CALLER_PROCESS, CALLER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            13, 0, 0, 4, &reply
+        ), IOS_ERROR(IOS_E_BAD_HANDLE));
+
+    /* Another process cannot use the caller's token. */
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, OTHER_PROCESS, OTHER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            tokens[3], 0, 0, 4, &reply
+        ), IOS_ERROR(IOS_E_BAD_HANDLE));
+
+    /* A file token is not a directory. */
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, CALLER_PROCESS, CALLER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            tokens[0], 0, 0, 4, &reply
+        ), IOS_ERROR(IOS_E_INVALID_ARGUMENT));
+    IOS_TEST_ASSERT(directory.calls == calls_before_forgery);
+
+    /* Tokens die with the mount generation. */
+    ++mount.generation;
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, CALLER_PROCESS, CALLER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            tokens[3], 0, 0, 4, &reply
+        ), IOS_ERROR(IOS_E_BAD_HANDLE));
+}
+
+static void test_object_token_slots_are_recycled_with_new_generations(void)
+{
+    struct fake_directory directory;
+    struct ios_block_device device;
+    struct ios_vfs_object root;
+    struct ios_vfs_mount mount;
+    struct ios_vfs_mount_registry registry;
+    struct ios_type_catalog catalog;
+    struct ios_file_view_service service;
+    struct ios_shell_file_view_reply reply;
+    ios_type_icon_capability text_capability;
+    ios_type_icon_capability image_capability;
+    ios_u64 first_directory_token;
+    initialize_stack(
+        &directory, &device, &root, &mount, &registry, &catalog, &service,
+        &text_capability, &image_capability
+    );
+    IOS_TEST_ASSERT_STATUS(
+        dispatch(&service, IOS_SHELL_DIRECTORY_VIEW, 0, 0, 4, &reply), IOS_OK);
+    first_directory_token = reply.entries[3].object_handle;
+    /* Issue enough distinct objects to recycle every slot at least once. */
+    for (ios_u64 round = 0; round < IOS_FILE_VIEW_OBJECT_TOKEN_CAPACITY; ++round) {
+        for (ios_size index = 0; index < 3; ++index) {
+            directory.entries[index].object_identity = 1000U + round * 3U + index;
+        }
+        IOS_TEST_ASSERT_STATUS(
+            dispatch(&service, IOS_SHELL_DIRECTORY_VIEW, 0, 0, 3, &reply), IOS_OK);
+    }
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, CALLER_PROCESS, CALLER_APPLICATION, IOS_SHELL_DIRECTORY_VIEW,
+            first_directory_token, 0, 0, 4, &reply
+        ), IOS_ERROR(IOS_E_BAD_HANDLE));
+}
+
+static void test_type_view_requires_a_binding_authorized_process_capability(void)
+{
+    struct fake_directory directory;
+    struct ios_block_device device;
+    struct ios_vfs_object root;
+    struct ios_vfs_mount mount;
+    struct ios_vfs_mount_registry registry;
+    struct ios_type_catalog catalog;
+    struct ios_file_view_service service;
+    struct ios_shell_file_view_reply reply;
+    ios_type_icon_capability text_capability;
+    ios_type_icon_capability image_capability;
+    ios_handle other_text_handle = IOS_INVALID_HANDLE;
+    ios_handle other_image_handle = IOS_INVALID_HANDLE;
+    initialize_stack(
+        &directory, &device, &root, &mount, &registry, &catalog, &service,
+        &text_capability, &image_capability
+    );
+    const ios_size calls_before = directory.calls;
+
+    /* A raw catalog value, as handed out for icons, is not authority. */
+    IOS_TEST_ASSERT(
+        IOS_FAILED(dispatch(&service, IOS_SHELL_TYPE_VIEW, text_capability, 0, 4, &reply)));
+    IOS_TEST_ASSERT(
+        IOS_FAILED(dispatch(&service, IOS_SHELL_SEARCH, image_capability, 0, 4, &reply)));
+
+    /* An application without a text binding cannot obtain or borrow one. */
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_capability_mint(
+            &g_type_capabilities, &g_other_process, text_capability, &other_text_handle),
+        IOS_ERROR(IOS_E_ACCESS_DENIED));
+    IOS_TEST_ASSERT(
+        IOS_FAILED(dispatch_as(
+            &service, OTHER_PROCESS, OTHER_APPLICATION, IOS_SHELL_TYPE_VIEW,
+            IOS_SHELL_ROOT_DIRECTORY_HANDLE, g_text_handle, 0, 4, &reply)));
+    IOS_TEST_ASSERT(directory.calls == calls_before);
+
+    /* Its own bound type works, and replies carry only the presentation capability. */
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_capability_mint(
+            &g_type_capabilities, &g_other_process, image_capability, &other_image_handle),
+        IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        dispatch_as(
+            &service, OTHER_PROCESS, OTHER_APPLICATION, IOS_SHELL_SEARCH,
+            IOS_SHELL_ROOT_DIRECTORY_HANDLE, other_image_handle, 0, 4, &reply),
+        IOS_OK);
+    IOS_TEST_ASSERT(reply.item_count == 1);
+    IOS_TEST_ASSERT(strcmp(reply.entries[0].display_name, "CHART") == 0);
+    IOS_TEST_ASSERT(reply.entries[0].type_icon_capability == image_capability);
+    IOS_TEST_ASSERT(reply.entries[0].object_handle != other_image_handle);
+}
+
+static void test_type_view_fails_closed_without_type_authority(void)
+{
+    struct fake_directory directory;
+    struct ios_block_device device;
+    struct ios_vfs_object root;
+    struct ios_vfs_mount mount;
+    struct ios_vfs_mount_registry registry;
+    struct ios_type_catalog catalog;
+    struct ios_file_view_service service;
+    struct ios_shell_file_view_reply reply;
+    ios_type_icon_capability text_capability;
+    ios_type_icon_capability image_capability;
+    ios_type_icon_capability generic_capability;
+    initialize_stack(
+        &directory, &device, &root, &mount, &registry, &catalog, &service,
+        &text_capability, &image_capability
+    );
+    IOS_TEST_ASSERT_STATUS(
+        ios_type_catalog_find_capability(&catalog, UINT64_MAX, &generic_capability), IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        ios_file_view_service_initialize(&service, &registry, &catalog, generic_capability),
+        IOS_OK);
+    IOS_TEST_ASSERT_STATUS(
+        dispatch(&service, IOS_SHELL_TYPE_VIEW, g_text_handle, 0, 4, &reply),
+        IOS_ERROR(IOS_E_ACCESS_DENIED));
+    IOS_TEST_ASSERT_STATUS(
+        dispatch(&service, IOS_SHELL_DIRECTORY_VIEW, 0, 0, 4, &reply), IOS_OK);
+}
+
 const struct ios_test_case ios_test_cases[] = {
     IOS_TEST_CASE(test_directory_view_returns_bounded_display_safe_entries),
     IOS_TEST_CASE(test_type_and_search_use_binary_hash_then_verify_exact_identity),
@@ -485,7 +775,11 @@ const struct ios_test_case ios_test_cases[] = {
     IOS_TEST_CASE(test_display_path_resolution_uses_exact_three_way_collision_labels),
     IOS_TEST_CASE(test_directory_listing_keeps_vfs_path_operands),
     IOS_TEST_CASE(test_display_path_resolution_walks_intermediate_directories_and_relative_paths),
-    IOS_TEST_CASE(test_display_path_resolution_fails_closed_on_incomplete_or_duplicate_view)
+    IOS_TEST_CASE(test_display_path_resolution_fails_closed_on_incomplete_or_duplicate_view),
+    IOS_TEST_CASE(test_replies_carry_process_scoped_tokens_not_object_identities),
+    IOS_TEST_CASE(test_object_token_slots_are_recycled_with_new_generations),
+    IOS_TEST_CASE(test_type_view_requires_a_binding_authorized_process_capability),
+    IOS_TEST_CASE(test_type_view_fails_closed_without_type_authority)
 };
 
 const size_t ios_test_case_count = IOS_ARRAY_COUNT(ios_test_cases);

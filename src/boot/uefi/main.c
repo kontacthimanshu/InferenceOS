@@ -208,13 +208,14 @@ static void seal_boot_info(struct ios_boot_info *information)
 efi_status IOS_UEFI_API IOS_SECTION(".text.entry") efi_main(
     efi_handle image_handle, struct efi_system_table *table
 ) {
+    /* ESP paths are plain uppercase 8.3 names; the ESP has no long-filename entries. */
     static const efi_char16 kernel_path[] = {
-        '\\','I','n','f','e','r','e','n','c','e','O','S','\\','K','e','r','n','e','l','\\',
-        'k','e','r','n','e','l','.','e','l','f',0
+        '\\','I','N','F','O','S','\\','K','E','R','N','E','L','\\',
+        'K','E','R','N','E','L','.','E','L','F',0
     };
     static const efi_char16 manifest_path[] = {
-        '\\','I','n','f','e','r','e','n','c','e','O','S','\\','S','y','s','t','e','m','\\',
-        'm','o','d','u','l','e','s','.','m','a','n','i','f','e','s','t',0
+        '\\','I','N','F','O','S','\\','S','Y','S','T','E','M','\\',
+        'M','O','D','U','L','E','S','.','M','A','N',0
     };
     struct efi_loaded_image_protocol *loaded_image = NULL;
     struct efi_simple_file_system_protocol *filesystem = NULL;
@@ -237,7 +238,7 @@ efi_status IOS_UEFI_API IOS_SECTION(".text.entry") efi_main(
     if (EFI_STATUS_ERROR(firmware_status)) { diagnostic("cannot open the ESP"); return firmware_status; }
     status = read_file(&environment, kernel_path, &kernel_image, &kernel_size);
     if (IOS_FAILED(status)) {
-        diagnostic("kernel.elf could not be read from the ESP"); return EFI_NOT_FOUND;
+        diagnostic("KERNEL.ELF could not be read from the ESP"); return EFI_NOT_FOUND;
     }
     status = ios_uefi_elf64_load_kernel(kernel_image, kernel_size,
         allocate_image, &environment, &kernel_entry, &kernel_base, &kernel_bytes);

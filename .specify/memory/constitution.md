@@ -1,7 +1,15 @@
 <!--
 Sync Impact Report
-- Version change: 2.1.0 -> 3.0.0
-- Amendment type: MAJOR
+- Version change: 3.0.0 -> 3.0.1
+- Amendment type: PATCH
+- Rationale (3.0.1): Spec 006 (Target-OS Export and Import) creates explicit boundary surfaces.
+  Principle VII now names user-initiated export media and import reports of outside names as
+  permitted places for extensions, and keeps export dialogs, progress, and reports
+  extension-hidden. The ordinary-view rule is unchanged in meaning.
+- Modified principles (3.0.1): VII. Extension- and Provenance-Hidden User and Application Views
+  (boundary-surface clarification).
+
+Previous amendment (2.1.0 -> 3.0.0, MAJOR):
 - Rationale: Feature 005 (Trusted-Creator File Typing and Provenance Companion) replaces the
   extension-hash companion with a kernel-written provenance companion. A user-typed extension was
   an unvetted label, and a hash of a <=3-byte extension gave no lookup benefit. The type now stays
@@ -176,6 +184,12 @@ identity and generation, current trust evaluation, tag algorithm and validity, c
 validation status, and primary association. Companions MUST never appear as separate user files.
 Search and type selection MUST compare authoritative extensions exactly and MUST NOT merge, hide,
 replace, or misclassify files.
+
+Two boundary surfaces lie outside ordinary views and MAY carry extensions: (a) media written by an
+explicit, user-initiated export, where names regain their authoritative extensions; and (b) import
+reports that show the names of outside files not yet imported. Export disks MUST NOT be mounted
+into the ordinary namespace. Export dialogs, progress, and reports MUST still hide extensions.
+Provenance MUST never be written to export media.
 
 **Rationale**: Normal presentation hides implementation metadata and gives users only a safe trust
 signal, while explicit diagnostics keep the filesystem experiment observable.
@@ -360,4 +374,4 @@ Implementation choices not bound here—including exact signatures, geometry, al
 models, pixel formats, fonts, events, compositor policy, controller, and reference-disk size—MUST
 be selected in approved specifications and plans.
 
-**Version**: 3.0.0 | **Ratified**: 2026-08-08 | **Last Amended**: 2026-12-18
+**Version**: 3.0.1 | **Ratified**: 2026-08-08 | **Last Amended**: 2026-12-18

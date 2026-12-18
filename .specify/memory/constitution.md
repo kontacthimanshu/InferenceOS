@@ -1,13 +1,33 @@
 <!--
 Sync Impact Report
-- Version change: 2.0.0 -> 2.1.0
-- Amendment type: MINOR
-- Rationale: Reorganizes the complete vision into declarative, testable governance and makes
-  application metadata boundaries, shell mediation, save ordering, and the research-gated
-  extension registry explicit.
-- Modified principles: all nine existing principles were clarified and reorganized.
-- Added principles: Application and Shell Mediation; Research-Gated Extension Registry.
+- Version change: 2.1.0 -> 3.0.0
+- Amendment type: MAJOR
+- Rationale: Feature 005 (Trusted-Creator File Typing and Provenance Companion) replaces the
+  extension-hash companion with a kernel-written provenance companion. A user-typed extension was
+  an unvetted label, and a hash of a <=3-byte extension gave no lookup benefit. The type now stays
+  authoritative in the primary record, and provenance records who was allowed to declare it.
+- Modified principles:
+  - V. Authoritative Extension and Companion Hash -> V. Authoritative Extension and Provenance
+    Companion (redefined; NON-NEGOTIABLE retained)
+  - III. VFS-Mediated Storage Boundary (wording: hash companions -> companion records)
+  - VI. Durable Save and Filesystem Integrity (hash mismatches -> tag/provenance mismatches;
+    companion fence extended to promotion)
+  - VII. Extension-Hidden User and Application Views -> VII. Extension- and Provenance-Hidden
+    User and Application Views (hash-prefilter language removed; trust indicator permitted)
+  - VIII. Application and Shell Mediation (trusted creators, routing-time trust, validators,
+    CUI untrusted)
+  - IX. Research-Gated Extension Registry (extension hash removed from registry)
+  - XI. Freestanding C17 and Reproducible Builds (hash documentation -> provenance documentation)
+- Added sections: None (Binding Technical Constraints gains a Trusted creators row).
 - Removed sections: None.
+- Migration impact: Incompatible on-disk change (InferenceOS-FS FormatVersion 2, companion record
+  version 3). Volumes with FormatVersion 1 or companion version 1 or 2 are rejected at mount and
+  must be reformatted; no migration is provided.
+- Dependent artifacts needing follow-up (not changed by this amendment):
+  - docs/inferenceos-fs.md, docs/limitations.md, README.md: hash-based lookup claims and companion
+    layout (tracked by specs/005-trusted-creator-provenance FR-015, FR-028)
+  - docs/validation/constitution-check.md: re-run against 3.0.0
+  - specs/001-004: historical; their Constitution Checks reference 2.1.0
 - Follow-up TODOs: None.
 -->
 
@@ -71,7 +91,7 @@ CUI / GUI / applications
 
 The VFS MUST provide mount, unmount, create, open, close, read, write, seek, list, make-directory,
 remove, rename, metadata-query, and flush operations. Ordinary callers MUST NOT manipulate raw
-sectors, allocation tables, cluster chains, directory records, superblocks, or hash companions.
+sectors, allocation tables, cluster chains, directory records, superblocks, or companion records.
 Filesystem diagnostics MAY inspect them only through a validated privileged diagnostic interface.
 
 **Rationale**: The VFS preserves one namespace and prevents presentation code from depending on
@@ -93,38 +113,47 @@ InferenceOS-FS persistent volume.
 **Rationale**: FAT-derived allocation keeps the demonstrator understandable while an explicit
 format identity prevents false interoperability claims.
 
-### V. Authoritative Extension and Companion Hash (NON-NEGOTIABLE)
+### V. Authoritative Extension and Provenance Companion (NON-NEGOTIABLE)
 
 Every committed regular file MUST have two distinct 32-byte directory records: one primary
-FAT32-derived record and one associated InferenceOS-FS extension-hash companion record.
+FAT32-derived record and one associated InferenceOS-FS provenance companion record.
 
 The primary record MUST remain authoritative for filename, extension, attributes, first cluster,
-file size, and primary metadata. The companion MUST contain a record-type identifier, version,
-hash-algorithm identifier, deterministic hash of the canonical extension, unambiguous association,
-integrity information, and reserved space for compatible evolution.
+file size, and primary metadata. File-type identity MUST be decided only by exact comparison of
+the primary record's canonical extension bytes and length. The companion MUST NOT store a hash of
+the extension.
 
-The format MUST define byte offsets, widths, byte order, encoding, canonicalization, case rules,
-padding, hash algorithm and width, alphanumeric representation, association validation, integrity
-validation, and version behavior. Build-time assertions MUST validate fixed sizes and offsets.
+The companion MUST contain a record-type identifier, version, commit flag, extension length,
+provenance class, creator application identity and registry generation, unambiguous association
+with its primary, a provenance integrity tag, record integrity information, and reserved space for
+compatible evolution. Only the kernel MUST write provenance; no ordinary interface MAY supply or
+alter it. Any cached trust value stored in the companion MUST be non-authoritative.
 
-The hash is derived metadata. It MUST NOT be treated as a filename, proof of content type, security
-credential, unique identifier, or replacement for authoritative extension comparison. Collisions
-MUST be assumed possible; exact extension identity MUST be verified internally whenever correctness
-depends on file type.
+The format MUST define byte offsets, widths, byte order, encoding, provenance classes, tag
+algorithm and input, association validation, integrity validation, and version behavior.
+Build-time assertions MUST validate fixed sizes and offsets.
 
-**Rationale**: The companion is the defining filesystem experiment, while authoritative extension
-verification preserves correctness.
+The provenance tag is integrity metadata. It MUST NOT be treated as a filename, proof of content
+type, unique identifier, or security credential against raw-disk or diagnostic access, unless a
+later approved specification defines a keyed tag and its exact threat scope. Documentation MUST
+state what tampering the tag does and does not detect.
+
+**Rationale**: The type says what a file is; provenance says who was allowed to declare it. Both
+are OS-owned, and exact extension comparison preserves correctness.
 
 ### VI. Durable Save and Filesystem Integrity (NON-NEGOTIABLE)
 
 A regular-file save MUST persist acknowledged content and allocation state, persist the primary
-record, then persist or update its companion before reporting the file as fully committed. A
-companion failure MUST prevent exposure as a healthy committed file. An extension-changing rename
-MUST recompute extension-derived metadata before commit is reported.
+record, then persist or update its companion before reporting the file as fully committed. An
+uncommitted companion MUST act as the visibility fence for create, save, rename, delete, and
+provenance promotion. A companion failure MUST prevent exposure as a healthy committed file. A
+rename, copy, or promotion MUST recompute association, provenance, and tag before commit is
+reported.
 
 Flushed content, allocation state, primary metadata, and companion metadata MUST survive reboot.
 The filesystem MUST detect missing, orphaned, duplicate, ambiguous, malformed, or unsupported
-companions; integrity failures; hash mismatches; malformed allocation data; cluster loops;
+companions; integrity failures; provenance-tag or association mismatches; invalid provenance
+classes; malformed allocation data; cluster loops;
 out-of-range clusters; invalid reserved-cluster use; inconsistent sizes; arithmetic overflow; and
 unsupported versions. Unsafe corruption MUST NOT be silently mounted writable.
 
@@ -134,20 +163,22 @@ MUST operate at or above the minimum capacity.
 
 **Rationale**: File data and defining companion metadata form one durability contract.
 
-### VII. Extension-Hidden User and Application Views
+### VII. Extension- and Provenance-Hidden User and Application Views
 
 Ordinary File Explorer views, ordinary CUI listings, and application-facing enumeration MUST NOT
-reveal raw extensions or hashes. They MUST present extension-hidden names and MAY present icons
-selected by the operating system from authoritative metadata.
+reveal raw extensions, provenance classes, creator identities, generations, or tags. They MUST
+present extension-hidden names and MAY present icons selected by the operating system from
+authoritative metadata. They MAY present a coarse trust indicator with exactly three values
+(verified, unverified, untyped) computed at listing time.
 
-Explicit kernel-owned CUI or GUI diagnostics MAY reveal extension, algorithm, stored hash,
-companion version, validation status, and primary association. Companions MUST never appear as
-separate user files. Search and type selection MAY use hashes as prefilters, but the authoritative
-extension MUST be verified before returning or classifying a result. A collision MUST NOT merge,
-hide, replace, or misclassify files.
+Explicit kernel-owned CUI or GUI diagnostics MAY reveal extension, provenance class, creator
+identity and generation, current trust evaluation, tag algorithm and validity, companion version,
+validation status, and primary association. Companions MUST never appear as separate user files.
+Search and type selection MUST compare authoritative extensions exactly and MUST NOT merge, hide,
+replace, or misclassify files.
 
-**Rationale**: Normal presentation hides implementation metadata while explicit diagnostics keep
-the filesystem experiment observable.
+**Rationale**: Normal presentation hides implementation metadata and gives users only a safe trust
+signal, while explicit diagnostics keep the filesystem experiment observable.
 
 ### VIII. Application and Shell Mediation
 
@@ -157,26 +188,41 @@ mediate kernel/VFS services; it MUST NOT implement an alternate filesystem path 
 directory records.
 
 File Explorer MUST receive display-safe entries and type/icon identifiers without extensions or
-hashes. A proprietary application MUST receive only files matching types registered for that
+provenance. A proprietary application MUST receive only files matching types registered for that
 application, represented by opaque handles and permitted metadata.
 
-Custom applications MUST NOT query hidden extensions or hashes, claim arbitrary hidden types, or
-bypass operating-system type selection. For a proprietary format, custom applications MUST use the
+The kernel MUST maintain a Trusted Application Registry that only the OS controls. It holds each
+application's OS-assigned identity, generation, trust state, and declarable types. Only an
+application trusted at commit time MAY declare a type as trusted-declared, and only for types in
+its declarable list. Every other caller, including the CUI, is an untrusted creator whose typed
+files are unverified. Trust MUST be evaluated at routing time from stored provenance and the
+current registry, so revocation takes effect without rewriting files. A missing or corrupt
+registry MUST fail closed.
+
+Routing a file to a type handler MUST require an exact authoritative type match, a satisfied
+provenance policy, and a passing content validator where one exists for the type. Opening a file
+MUST NOT change its provenance; promotion MUST be an explicit action. Binary-mode access MAY serve
+any healthy file without revealing its type or provenance.
+
+Custom applications MUST NOT query hidden extensions or provenance, claim arbitrary hidden types,
+or bypass operating-system type selection. For a proprietary format, custom applications MUST use the
 proprietary application's documented official API or another approved interoperability contract.
 InferenceOS MUST verify authoritative extension identity internally before returning content.
 
 A future production system MAY replace shell mediation with a formal native API only through an
-approved specification preserving the VFS, metadata-hiding, authorization, and collision-safety
-guarantees.
+approved specification preserving the VFS, metadata-hiding, authorization, provenance, and
+type-safety guarantees.
 
 **Rationale**: Central mediation lets applications trust OS type selection without learning or
-manipulating hidden metadata.
+manipulating hidden metadata, and ensures that an unvetted label is never mistaken for a vetted
+type.
 
 ### IX. Research-Gated Extension Registry
 
 InferenceOS-FS MAY contain an optional Extension Registry Block. When enabled, it MUST contain at
 most one logical entry per canonical extension. Saving another file with the same extension MUST
-refresh that entry rather than create a duplicate type entry.
+refresh that entry rather than create a duplicate type entry. Registry records MUST NOT store an
+extension hash.
 
 The registry MAY optimize type enumeration and search, but MUST NOT be authoritative for identity,
 extension equality, health, or correctness. Correct behavior MUST continue when it is disabled,
@@ -229,7 +275,7 @@ expressible through approved C interfaces. Filesystem policy, allocation, hashin
 filename handling, GUI layout, rendering, windowing, and command semantics MUST NOT use assembly.
 
 A clean checkout MUST produce a bootable QEMU image through one documented workflow. The project
-MUST publish source, build scripts, filesystem and hash documentation, CUI/GUI documentation,
+MUST publish source, build scripts, filesystem and provenance documentation, CUI/GUI documentation,
 tests, a launch configuration, known limitations, and an approved open-source license.
 
 **Rationale**: Freestanding C17, controlled extensions, and dual-compiler support keep low-level
@@ -247,10 +293,11 @@ behavior explicit and reproducible.
 | Interfaces / recovery | Mandatory CUI and GUI; CUI usable without GUI |
 | Storage boundary | One VFS namespace; InferenceOS-FS behind VFS and block layer |
 | Allocation | FAT32-derived FAT and cluster model |
-| Directory records | Distinct 32-byte primary and 32-byte companion records |
-| Type authority | Exact extension; collision-safe verification |
-| Ordinary presentation | Extensions and hashes hidden; type icons permitted |
-| Application access | Shell-mediated demonstrator calls and OS-controlled selection |
+| Directory records | Distinct 32-byte primary and 32-byte provenance companion records |
+| Type authority | Exact extension comparison; no extension hash |
+| Trusted creators | Kernel-controlled Trusted Application Registry; trust evaluated at routing time; CUI untrusted |
+| Ordinary presentation | Extensions and provenance hidden; type icons and three-value trust indicator permitted |
+| Application access | Shell-mediated demonstrator calls; OS selection by type, provenance, and content validation |
 | Extension registry | Optional, non-authoritative, benchmark-gated |
 | Persistent volume | At least 50,000,000,000 bytes; sparse image permitted |
 | Graphics / input | Layered pixel graphics; shared keyboard and pointer events |
@@ -262,8 +309,9 @@ Every specification and plan MUST include a Constitution Check proving, where ap
 
 - mandatory CUI, GUI, and independent CUI recovery remain intact;
 - all ordinary access shares one VFS namespace and InferenceOS-FS stays behind it;
-- primary and companion records remain distinct and collision-safe;
-- ordinary views and applications do not receive extensions or hashes;
+- primary and companion records remain distinct, and type identity uses exact extension comparison;
+- only the kernel writes provenance, and trust is evaluated at routing time;
+- ordinary views and applications do not receive extensions or provenance;
 - shell and application mediation cannot bypass the VFS;
 - save ordering preserves file health;
 - the registry remains optional, non-authoritative, and benchmark-gated;
@@ -280,8 +328,9 @@ graphics, input, windowing, desktop, terminal, browser, and recovery boundary li
 
 Validation MUST cover CUI boot; GUI startup and failure recovery; keyboard and pointer input;
 drawing and windowing; terminal and browser; cross-interface namespace coherence; format/mount and
-minimum-capacity geometry; file lifecycle; companion validation; extension-changing rename;
-collision safety; malformed metadata/allocation; reboot persistence; write/flush failures;
+minimum-capacity geometry; file lifecycle; companion and provenance-tag validation;
+extension-changing rename; trusted, untrusted, revoked, and unknown creators; validator routing
+and explicit promotion; rejection of older format versions; malformed metadata/allocation; reboot persistence; write/flush failures;
 application metadata boundaries; registry-disabled correctness and enabled benchmarks; and GCC and
 Clang builds.
 
@@ -311,4 +360,4 @@ Implementation choices not bound here—including exact signatures, geometry, al
 models, pixel formats, fonts, events, compositor policy, controller, and reference-disk size—MUST
 be selected in approved specifications and plans.
 
-**Version**: 2.1.0 | **Ratified**: 2026-08-08 | **Last Amended**: 2026-08-23
+**Version**: 3.0.0 | **Ratified**: 2026-08-08 | **Last Amended**: 2026-12-18
